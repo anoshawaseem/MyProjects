@@ -153,6 +153,10 @@ public class TenantOnboardingService {
             if (!layout.supportsModules()) {
                 throw new IllegalStateException("Schema [" + schemaName + "] does not support modules");
             }
+            if (layout.hasTemplateContents()) {
+                created[0] = seedTemplateContents(jdbcTemplate, productId, moduleCode, seeds);
+                return;
+            }
             boolean clubColumn = layout.hasClubIdColumn();
             for (ModuleTemplateSeed seed : seeds) {
                 List<Object> args = new ArrayList<>();
@@ -175,6 +179,31 @@ public class TenantOnboardingService {
         log.info("Seeded {} of {} [{}] module templates into schema [{}] for product [{}]", created[0],
                 seeds.size(), moduleCode, schemaName, productId);
         return created[0];
+    }
+
+    /**
+     * Layout "9": one template per type (product + module + key), with one content row per channel
+     * the module has a default for. Existing templates and channel contents are left as the club
+     * edited them. Returns the number of channel contents created.
+     */
+    private static int seedTemplateContents(JdbcTemplate jdbcTemplate, UUID productId, String moduleCode,
+            List<ModuleTemplateSeed> seeds) {
+        int created = 0;
+        for (ModuleTemplateSeed seed : seeds) {
+            jdbcTemplate.update("INSERT INTO notification_templates (product_id, module_code, template_key, name)"
+                    + " VALUES (?, ?, ?, ?)"
+                    + " ON CONFLICT (product_id, module_code, template_key) WHERE template_key IS NOT NULL DO NOTHING",
+                    productId, moduleCode, seed.templateKey(), seed.name());
+            // Only EMAIL has a subject (the contents table enforces it).
+            created += jdbcTemplate.update("INSERT INTO notification_template_contents"
+                    + " (template_id, channel, subject, body, source_version)"
+                    + " SELECT t.id, ?, ?, ?, ? FROM notification_templates t"
+                    + " WHERE t.product_id = ? AND t.module_code = ? AND t.template_key = ?"
+                    + " ON CONFLICT (template_id, channel) DO NOTHING",
+                    seed.channel(), "EMAIL".equals(seed.channel()) ? seed.subject() : null, seed.body(),
+                    seed.version(), productId, moduleCode, seed.templateKey());
+        }
+        return created;
     }
 
     /** The single club a schema belongs to, per the tenant registry. */

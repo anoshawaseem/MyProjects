@@ -3,7 +3,8 @@ import { useParams, Link } from "react-router-dom";
 import * as clubService from "../api/organizationService";
 import { listAllProducts } from "../api/productService";
 import { sendNotification, listNotificationRecipients } from "../api/notificationService";
-import { ArrowLeft, MessageSquare, Loader2, CheckCircle2, AlertTriangle, Home } from "lucide-react";
+import { listChannelTemplates } from "../api/templateService";
+import { ArrowLeft, MessageSquare, Loader2, CheckCircle2, AlertTriangle, Home, FileText } from "lucide-react";
 
 const E164 = /^\+[1-9][0-9]{6,14}$/;
 const MAX_LENGTH = 1600;
@@ -40,6 +41,11 @@ export default function SendTestSmsPage() {
 
     const [text, setText] = useState("");
     const [recipientsText, setRecipientsText] = useState("");
+    // SMS templates (clubs on layout 9; empty for older clubs).
+    const [templates, setTemplates] = useState([]);
+    const [selectedTemplateId, setSelectedTemplateId] = useState("");
+    const selectedTemplate = templates.find((t) => t.id === selectedTemplateId) ?? null;
+    const templateText = selectedTemplate?.contents.find((c) => c.channel === "SMS")?.body ?? null;
     const pollTimer = useRef(null);
 
     useEffect(() => {
@@ -50,10 +56,12 @@ export default function SendTestSmsPage() {
     async function load() {
         setLoading(true);
         try {
-            const [clubData, allProducts] = await Promise.all([
+            const [clubData, allProducts, smsTemplates] = await Promise.all([
                 clubService.getOrganization(clubId),
                 listAllProducts(),
+                listChannelTemplates(clubId, productId, { channel: "SMS" }).catch(() => []),
             ]);
+            setTemplates(smsTemplates);
             setClub(clubData);
             setProduct(allProducts.find((p) => p.id === productId) ?? null);
         } catch (err) {
@@ -107,12 +115,14 @@ export default function SendTestSmsPage() {
 
         setSending(true);
         try {
+            // Unchanged template text is sent as the template, so the send records which template it used.
+            const fromTemplate = selectedTemplate && text === templateText;
             const response = await sendNotification({
                 clubId,
                 productId,
                 channels: ["SMS"],
                 type: "TRANSACTIONAL",
-                sms: { text },
+                ...(fromTemplate ? { templateId: selectedTemplate.id } : { sms: { text } }),
                 recipients: phones.map((phone) => ({ phone })),
             });
             setResult(response);
@@ -141,6 +151,12 @@ export default function SendTestSmsPage() {
                         {club && product ? `Test Send SMS — ${club.name} / ${product.name}` : "Test Send SMS"}
                     </h1>
                 </div>
+                <Link
+                    to={`/clubs/${clubId}/products/${productId}/sms-templates`}
+                    className="flex items-center gap-1.5 px-4 py-2 bg-white border border-gray-200 rounded-lg text-sm font-semibold text-gray-700 hover:bg-gray-50"
+                >
+                    <FileText className="w-4 h-4" /> Manage Templates
+                </Link>
             </header>
 
             <main className="max-w-2xl mx-auto px-6 py-8">
@@ -156,6 +172,36 @@ export default function SendTestSmsPage() {
                         </div>
 
                         <form onSubmit={handleSend} className="flex flex-col gap-4">
+                            {templates.length > 0 && (
+                                <div className="flex flex-col gap-1.5">
+                                    <label htmlFor="sms-template" className="text-sm font-semibold text-gray-700">
+                                        Use a Template (optional)
+                                    </label>
+                                    <select
+                                        id="sms-template"
+                                        value={selectedTemplateId}
+                                        onChange={(e) => {
+                                            const id = e.target.value;
+                                            setSelectedTemplateId(id);
+                                            const tpl = templates.find((t) => t.id === id);
+                                            const body = tpl?.contents.find((c) => c.channel === "SMS")?.body;
+                                            if (body) setText(body);
+                                        }}
+                                        className="input"
+                                    >
+                                        <option value="">— None, write manually —</option>
+                                        {templates.map((t) => (
+                                            <option key={t.id} value={t.id}>
+                                                {t.name}{t.global ? " (global)" : t.moduleCode ? ` (${t.moduleCode})` : ""}
+                                            </option>
+                                        ))}
+                                    </select>
+                                    <p className="text-xs text-gray-500">
+                                        Merge fields like {"{{memberName}}"} need a value per recipient; a test send only fills
+                                        {" {{clubName}}"} and {"{{productName}}"}.
+                                    </p>
+                                </div>
+                            )}
                             <div className="flex flex-col gap-1.5">
                                 <label className="text-sm font-semibold text-gray-700">Message</label>
                                 <textarea

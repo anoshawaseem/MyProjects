@@ -38,6 +38,9 @@ import com.micomm.email.client.dto.TenantDatabaseDto;
 import com.micomm.email.kafka.ChannelSendMessage;
 import com.micomm.email.kafka.EmailSendMessage;
 import com.micomm.email.send.IdempotencyStore;
+import com.micomm.email.template.TemplateContentDto;
+import com.micomm.email.template.TemplateDto;
+import com.micomm.email.template.TemplateService;
 
 class MultiChannelSendServiceTest {
 
@@ -54,9 +57,11 @@ class MultiChannelSendServiceTest {
             new TwilioSmsProvider(HttpClient.newHttpClient(), "http://unused", objectMapper),
             new TwilioWhatsAppProvider(HttpClient.newHttpClient(), "http://unused", objectMapper)));
 
+    private final TemplateService templates = mock(TemplateService.class);
+
     private final MultiChannelSendService service = new MultiChannelSendService(emailKafka, channelKafka,
             "email.send.v1", "notification.send.v1", 2, 900_000, objectMapper, mock(ClubAccessGuard.class), tenants,
-            textProviders, mock(IdempotencyStore.class), mock(EmailAuditLog.class));
+            textProviders, mock(IdempotencyStore.class), mock(EmailAuditLog.class), templates);
 
     @BeforeEach
     void setUp() {
@@ -80,9 +85,16 @@ class MultiChannelSendServiceTest {
 
     private static SendNotificationRequest request(List<String> channels, List<NotificationRecipient> recipients,
             EmailContent email, TextContent sms) {
-        return new SendNotificationRequest(CLUB, PRODUCT, channels, null, "campaign", "Regatta {{day}}",
+        return new SendNotificationRequest(CLUB, PRODUCT, channels, null, "campaign", null, null, "Regatta {{day}}",
                 "Hi {{memberName}},\nboats <ready> at {{clubName}}", email, sms, null, Map.of("day", "Saturday"),
                 recipients);
+    }
+
+    /** A send from a template by id, with no content of its own unless {@code sms} is given. */
+    private static SendNotificationRequest templateRequest(UUID templateId, List<String> channels,
+            List<NotificationRecipient> recipients, TextContent sms) {
+        return new SendNotificationRequest(CLUB, PRODUCT, channels, null, null, templateId, null, null, null, null,
+                sms, null, null, recipients);
     }
 
     private static NotificationRecipient person(String email, String phone, String name) {
@@ -184,6 +196,56 @@ class MultiChannelSendServiceTest {
         assertThatThrownBy(() -> service.submit(request(List.of("SMS"), people, null, null), null))
                 .hasMessageContaining("of type SENDGRID, which cannot send SMS");
         verify(emailKafka, never()).send(anyString(), anyString(), any());
+    }
+
+    @Test
+    void eachChannelTakesItsContentFromTheTemplateUnlessTheRequestGivesItsOwn() {
+        tenantOnLayout("9");
+        UUID templateId = UUID.randomUUID();
+        TemplateDto welcome = new TemplateDto(templateId, "MEMBERSHIP", "WELCOME", "Welcome", "ACTIVE", false,
+                List.of(new TemplateContentDto("EMAIL", "Welcome {{memberName}}", "<p>Hi {{memberName}}</p>", null),
+                        new TemplateContentDto("SMS", null, "Hi {{memberName}}, welcome!", null)),
+                null, null);
+        when(templates.findForSend(any(), eq(PRODUCT), isNull(), eq(templateId), isNull())).thenReturn(welcome);
+        when(tenants.resolveProvider(CLUB, PRODUCT, "EMAIL", "MEMBERSHIP"))
+                .thenReturn(new ResolvedProviderDto(UUID.randomUUID(), "SENDGRID", "s", "{\"fromEmail\": \"c@x.com\"}"));
+        when(tenants.resolveProvider(CLUB, PRODUCT, "SMS", "MEMBERSHIP"))
+                .thenReturn(new ResolvedProviderDto(UUID.randomUUID(), "TWILIO", "s", "{}"));
+        when(tenants.resolveProvider(CLUB, PRODUCT, "WHATSAPP", "MEMBERSHIP"))
+                .thenReturn(new ResolvedProviderDto(UUID.randomUUID(), "TWILIO_WHATSAPP", "s", "{}"));
+        List<NotificationRecipient> people = List.of(person("a@x.com", "+447700900001", "Ann"));
+
+        service.submit(templateRequest(templateId, List.of("EMAIL", "SMS"), people, null), null);
+
+        ArgumentCaptor<EmailSendMessage> emails = ArgumentCaptor.forClass(EmailSendMessage.class);
+        verify(emailKafka).send(anyString(), anyString(), emails.capture());
+        assertThat(emails.getValue().subject()).isEqualTo("Welcome {{memberName}}");
+        assertThat(emails.getValue().htmlBody()).isEqualTo("<p>Hi {{memberName}}</p>");
+        assertThat(emails.getValue().templateId()).isEqualTo(templateId);
+        // The send takes the template's module, so it goes out through the module's providers.
+        assertThat(emails.getValue().moduleCode()).isEqualTo("MEMBERSHIP");
+        ArgumentCaptor<ChannelSendMessage> texts = ArgumentCaptor.forClass(ChannelSendMessage.class);
+        verify(channelKafka).send(anyString(), anyString(), texts.capture());
+        assertThat(texts.getValue().text()).isEqualTo("Hi {{memberName}}, welcome!");
+        assertThat(texts.getValue().templateId()).isEqualTo(templateId);
+
+        // The request's own SMS text wins, and that channel no longer counts as sent from the template.
+        service.submit(templateRequest(templateId, List.of("SMS"), people, new TextContent("Own text")), null);
+        verify(channelKafka, times(2)).send(anyString(), anyString(), texts.capture());
+        assertThat(texts.getValue().text()).isEqualTo("Own text");
+        assertThat(texts.getValue().templateId()).isNull();
+
+        // No WHATSAPP content in the template and none in the request.
+        assertThatThrownBy(() -> service.submit(templateRequest(templateId, List.of("WHATSAPP"), people, null), null))
+                .hasMessageContaining("or a template with WHATSAPP content");
+    }
+
+    @Test
+    void templatesNeedLayoutNine() {
+        assertThatThrownBy(() -> service.submit(templateRequest(UUID.randomUUID(), List.of("SMS"),
+                List.of(person(null, "+447700900001", "Ann")), null), null))
+                .hasMessageContaining("layout 9");
+        verify(channelKafka, never()).send(anyString(), anyString(), any());
     }
 
     @Test

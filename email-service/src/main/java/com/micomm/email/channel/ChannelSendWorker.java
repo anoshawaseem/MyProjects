@@ -146,7 +146,8 @@ public class ChannelSendWorker {
             UUID providerAccountId) {
         OffsetDateTime createdAt = message.submittedAt() != null ? message.submittedAt() : OffsetDateTime.now();
         return notificationWriter.startNotification(tenant, message.requestId(), createdAt, message.clubId(),
-                message.productId(), message.moduleCode(), null, message.channel(), sender, null, message.text(),
+                message.productId(), message.moduleCode(), message.templateId(), message.channel(), sender, null,
+                message.text(),
                 null, message.totalRecipients(), message.type(), providerAccountId,
                 message.notificationRecipientCount(), message.channelCount());
     }

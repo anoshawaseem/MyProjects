@@ -11,6 +11,7 @@ import ClubAuditLogPage from "./pages/ClubAuditLogPage";
 import ClubAppsPage from "./pages/ClubAppsPage";
 import SendTestEmailPage from "./pages/SendTestEmailPage";
 import SendTestSmsPage from "./pages/SendTestSmsPage";
+import SmsTemplatesPage from "./pages/SmsTemplatesPage";
 import EmailTemplatesPage from "./pages/EmailTemplatesPage";
 
 export default function App() {
@@ -88,6 +89,14 @@ export default function App() {
                         element={
                             <ProtectedRoute>
                                 <SendTestSmsPage />
+                            </ProtectedRoute>
+                        }
+                    />
+                    <Route
+                        path="/clubs/:clubId/products/:productId/sms-templates"
+                        element={
+                            <ProtectedRoute>
+                                <SmsTemplatesPage />
                             </ProtectedRoute>
                         }
                     />

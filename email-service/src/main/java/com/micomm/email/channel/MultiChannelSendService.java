@@ -45,7 +45,10 @@ import com.micomm.email.send.Idempotency;
 import com.micomm.email.send.IdempotencyStore;
 import com.micomm.email.send.QueueUnavailableException;
 import com.micomm.email.send.SendNotQueuedException;
+import com.micomm.email.template.TemplateContentDto;
+import com.micomm.email.template.TemplateDto;
 import com.micomm.email.template.TemplateRenderer;
+import com.micomm.email.template.TemplateService;
 import com.micomm.email.tenant.TenantModules;
 
 /**
@@ -76,6 +79,7 @@ public class MultiChannelSendService {
     private final TextMessageProviders textProviders;
     private final IdempotencyStore idempotencyStore;
     private final EmailAuditLog auditLog;
+    private final TemplateService templateService;
 
     public MultiChannelSendService(
             KafkaTemplate<String, EmailSendMessage> emailKafkaTemplate,
@@ -89,7 +93,8 @@ public class MultiChannelSendService {
             TenantManagementClient tenantManagementClient,
             TextMessageProviders textProviders,
             IdempotencyStore idempotencyStore,
-            EmailAuditLog auditLog) {
+            EmailAuditLog auditLog,
+            TemplateService templateService) {
         this.emailKafkaTemplate = emailKafkaTemplate;
         this.channelKafkaTemplate = channelKafkaTemplate;
         this.emailSendTopic = emailSendTopic;
@@ -105,6 +110,7 @@ public class MultiChannelSendService {
         this.textProviders = textProviders;
         this.idempotencyStore = idempotencyStore;
         this.auditLog = auditLog;
+        this.templateService = templateService;
     }
 
     public record Submission(SendNotificationResponse response, boolean replayed) {
@@ -112,11 +118,11 @@ public class MultiChannelSendService {
 
     /**
      * One channel of the send: its content (EMAIL: subject + html; text channels: text only),
-     * the recipients with an address on it (their addresses and indexes in the request) and the
-     * provider account it goes out through.
+     * the recipients with an address on it (their addresses and indexes in the request), the
+     * provider account it goes out through and the template its content came from, if any.
      */
     record ChannelPlan(String channel, String subject, String content, List<String> addresses,
-            List<Integer> recipientIndexes, ResolvedProviderDto provider, String fromEmail) {
+            List<Integer> recipientIndexes, ResolvedProviderDto provider, String fromEmail, UUID templateId) {
     }
 
     public Submission submit(SendNotificationRequest request, String idempotencyKey) {
@@ -160,6 +166,8 @@ public class MultiChannelSendService {
                 .with("channelRecipients", submission.response().channels())
                 .with("type", NotificationType.parse(request.type()).name())
                 .with("module", TenantModules.normalize(request.moduleCode()))
+                .with("templateId", request.templateId())
+                .with("templateKey", request.templateKey())
                 .with("idempotencyKey", idempotencyKey)
                 .with("replayed", submission.replayed() ? Boolean.TRUE : null));
         return submission;
@@ -175,23 +183,26 @@ public class MultiChannelSendService {
     }
 
     private SendNotificationResponse queue(SendNotificationRequest request, List<String> channels, UUID requestId) {
-        String moduleCode = TenantModules.normalize(request.moduleCode());
+        String requestedModule = TenantModules.normalize(request.moduleCode());
         TenantDatabaseDto tenant = tenantManagementClient.resolveTenantDatabase(request.clubId(),
-                request.productId(), moduleCode);
+                request.productId(), requestedModule);
         if (!tenant.usesDeliveries()) {
             throw new IllegalArgumentException("This club's notification tables keep one channel per send (schema"
                     + " layout " + tenant.schemaVersion() + "); multi-channel sends need a club created with layout"
                     + " 5 or later. Use POST /api/v1/emails/send-bulk for email.");
         }
-        if (moduleCode != null) {
-            TenantModules.requireEnabled(tenant, moduleCode);
+        if (requestedModule != null) {
+            TenantModules.requireEnabled(tenant, requestedModule);
         }
+        TemplateDto template = template(request, tenant, requestedModule);
+        // A send from a module template belongs to that module (its provider, its history).
+        String moduleCode = requestedModule != null || template == null ? requestedModule : template.moduleCode();
 
         requireEveryRecipientReachable(request.recipients(), channels);
         Map<String, String> variables = sendVariables(tenant, request);
         List<ChannelPlan> plans = new ArrayList<>(channels.size());
         for (String channel : channels) {
-            ChannelPlan plan = plan(request, channel, moduleCode);
+            ChannelPlan plan = plan(request, channel, moduleCode, template);
             requireAllMergeFields(plan, variables, request.recipients());
             plans.add(plan);
         }
@@ -216,11 +227,11 @@ public class MultiChannelSendService {
                 if (EMAIL.equals(plan.channel())) {
                     emailChunks.add(requireFits(new EmailSendMessage(requestId, "email-" + requestId + "-" + i,
                             request.clubId(), request.productId(), plan.fromEmail(), plan.subject(), plan.content(),
-                            plan.addresses().subList(from, to), submittedAt, moduleCode, null, variables,
+                            plan.addresses().subList(from, to), submittedAt, moduleCode, plan.templateId(), variables,
                             chunkVariables, i, chunkCount, total, type, plans.size(), people)));
                 } else {
                     textChunks.add(requireFits(new ChannelSendMessage(requestId, request.clubId(),
-                            request.productId(), plan.channel(), moduleCode, type, plan.content(),
+                            request.productId(), plan.channel(), moduleCode, plan.templateId(), type, plan.content(),
                             plan.addresses().subList(from, to), variables, chunkVariables, submittedAt, i,
                             chunkCount, total, plans.size(), people)));
                 }
@@ -231,8 +242,30 @@ public class MultiChannelSendService {
         return new SendNotificationResponse(requestId, "QUEUED", people, counts);
     }
 
+    /**
+     * The template the request names (layout "9" only), or null. By id it may be a module template
+     * of a visible module or a club-wide one; by key it is the module's template of that type.
+     */
+    private TemplateDto template(SendNotificationRequest request, TenantDatabaseDto tenant, String moduleCode) {
+        if (request.templateId() == null && request.templateKey() == null) {
+            return null;
+        }
+        if (!tenant.templateContents()) {
+            throw new IllegalArgumentException("Templates in multi-channel sends need a club created with schema"
+                    + " layout 9 or later (this club is on layout " + tenant.schemaVersion() + "); give the content"
+                    + " in the request");
+        }
+        if (request.templateId() == null && moduleCode == null) {
+            throw new IllegalArgumentException("'templateKey' needs 'moduleCode'");
+        }
+        return templateService.findForSend(tenant, request.productId(), moduleCode, request.templateId(),
+                request.templateKey());
+    }
+
     /** Content, recipients and provider of one channel; a 400 when any is missing. */
-    private ChannelPlan plan(SendNotificationRequest request, String channel, String moduleCode) {
+    private ChannelPlan plan(SendNotificationRequest request, String channel, String moduleCode,
+            TemplateDto template) {
+        TemplateContentDto fromTemplate = template != null ? template.content(channel).orElse(null) : null;
         List<String> addresses = new ArrayList<>();
         List<Integer> indexes = new ArrayList<>();
         for (int i = 0; i < request.recipients().size(); i++) {
@@ -250,13 +283,15 @@ public class MultiChannelSendService {
 
         ResolvedProviderDto provider = provider(request, channel, moduleCode);
         if (EMAIL.equals(channel)) {
-            String subject = firstNonBlank(request.email() != null ? request.email().subject() : null,
-                    request.title());
-            String html = firstNonBlank(request.email() != null ? request.email().html() : null,
-                    textToHtml(request.body()));
+            String ownSubject = request.email() != null ? request.email().subject() : null;
+            String ownHtml = request.email() != null ? request.email().html() : null;
+            String subject = firstNonBlank(ownSubject,
+                    firstNonBlank(fromTemplate != null ? fromTemplate.subject() : null, request.title()));
+            String html = firstNonBlank(ownHtml,
+                    firstNonBlank(fromTemplate != null ? fromTemplate.body() : null, textToHtml(request.body())));
             if (subject == null || html == null) {
                 throw new IllegalArgumentException("EMAIL needs a subject ('email.subject' or 'title') and a body"
-                        + " ('email.html' or 'body')");
+                        + " ('email.html' or 'body'), or a template with EMAIL content");
             }
             String fromEmail = firstNonBlank(request.email() != null ? request.email().fromEmail() : null,
                     configValue(provider.configJson(), "fromEmail"));
@@ -264,7 +299,10 @@ public class MultiChannelSendService {
                 throw new IllegalArgumentException("EMAIL needs 'email.fromEmail'; the product's email provider"
                         + " account has no default from address");
             }
-            return new ChannelPlan(channel, subject, html, addresses, indexes, provider, fromEmail);
+            // The template is recorded when any of this channel's content came from it.
+            boolean usedTemplate = fromTemplate != null && (isBlank(ownSubject) || isBlank(ownHtml));
+            return new ChannelPlan(channel, subject, html, addresses, indexes, provider, fromEmail,
+                    usedTemplate ? template.id() : null);
         }
 
         if (textProviders.find(provider.providerTypeCode(), channel).isEmpty()) {
@@ -272,13 +310,21 @@ public class MultiChannelSendService {
                     + provider.providerTypeCode() + ", which cannot send " + channel);
         }
         SendNotificationRequest.TextContent override = "SMS".equals(channel) ? request.sms() : request.whatsapp();
-        String text = firstNonBlank(override != null ? override.text() : null, joinLines(request.title(),
-                request.body()));
+        String ownText = override != null ? override.text() : null;
+        String text = firstNonBlank(ownText,
+                firstNonBlank(fromTemplate != null ? fromTemplate.body() : null,
+                        joinLines(request.title(), request.body())));
         if (text == null) {
             throw new IllegalArgumentException(channel + " needs text ('" + channel.toLowerCase(Locale.ROOT)
-                    + ".text', or 'title' / 'body')");
+                    + ".text', or 'title' / 'body'), or a template with " + channel + " content");
         }
-        return new ChannelPlan(channel, null, text, addresses, indexes, provider, null);
+        boolean usedTemplate = fromTemplate != null && isBlank(ownText);
+        return new ChannelPlan(channel, null, text, addresses, indexes, provider, null,
+                usedTemplate ? template.id() : null);
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
     }
 
     /**

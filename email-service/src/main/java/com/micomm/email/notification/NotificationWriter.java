@@ -70,6 +70,7 @@ public class NotificationWriter {
             int notificationRecipientCount, int channelCount) {
         if (tenant.usesDeliveries()) {
             return startDelivery(tenant.schemaName(), tenant.recipientsHaveProduct(), tenant.perChannelTemplates(),
+                    tenant.templateContents(),
                     id, createdAt, productId, moduleCode, templateId, channel, sender, subject, body, htmlBody,
                     recipientCount, type, providerAccountId, notificationRecipientCount, channelCount);
         }
@@ -118,7 +119,7 @@ public class NotificationWriter {
      * layout "8" keeps the template and subject on the delivery, not the notification.
      */
     private SendRecord startDelivery(String schemaName, boolean recipientsHaveProduct, boolean perChannelTemplates,
-            UUID id, OffsetDateTime createdAt, UUID productId,
+            boolean templateContents, UUID id, OffsetDateTime createdAt, UUID productId,
             String moduleCode, UUID templateId, String channel, String sender, String subject, String body,
             String htmlBody, int recipientCount, String type, UUID providerAccountId, int notificationRecipientCount,
             int channelCount) {
@@ -129,18 +130,31 @@ public class NotificationWriter {
                     + " (id, product_id, module_code, type, status, created_at)"
                     + " VALUES (?, ?, ?, ?, 'PENDING', ?) ON CONFLICT DO NOTHING",
                     id, productId, moduleCode, sendType, createdAt);
-            // A send's templateId is a module template or a global one; each has its own foreign key
-            // column, so the id goes into whichever table it is in (neither if it was since deleted).
-            jdbcTemplate.update("INSERT INTO " + table(schemaName, "notification_deliveries")
-                    + " (id, notification_id, notification_created_at, product_id, channel, template_id,"
-                    + " global_template_id, subject, provider_account_id, sender, content, status, recipient_count,"
-                    + " created_at)"
-                    + " VALUES (?, ?, ?, ?, ?,"
-                    + " (SELECT t.id FROM " + table(schemaName, "notification_templates") + " t WHERE t.id = ?),"
-                    + " (SELECT g.id FROM " + table(schemaName, "global_templates") + " g WHERE g.id = ?),"
-                    + " ?, ?, ?, ?::jsonb, 'PENDING', ?, now()) ON CONFLICT DO NOTHING",
-                    deliveryId, id, createdAt, productId, channel, templateId, templateId, subject,
-                    providerAccountId, sender, content(null, body, htmlBody), recipientCount);
+            if (templateContents) {
+                // Layout "9": module and global templates are one table, so one foreign key (NULL if
+                // the template was deleted since the send was accepted).
+                jdbcTemplate.update("INSERT INTO " + table(schemaName, "notification_deliveries")
+                        + " (id, notification_id, notification_created_at, product_id, channel, template_id,"
+                        + " subject, provider_account_id, sender, content, status, recipient_count, created_at)"
+                        + " VALUES (?, ?, ?, ?, ?,"
+                        + " (SELECT t.id FROM " + table(schemaName, "notification_templates") + " t WHERE t.id = ?),"
+                        + " ?, ?, ?, ?::jsonb, 'PENDING', ?, now()) ON CONFLICT DO NOTHING",
+                        deliveryId, id, createdAt, productId, channel, templateId, subject,
+                        providerAccountId, sender, content(null, body, htmlBody), recipientCount);
+            } else {
+                // Layout "8": a send's templateId is a module template or a global one; each has its own
+                // foreign key column, so the id goes into whichever table it is in (neither if since deleted).
+                jdbcTemplate.update("INSERT INTO " + table(schemaName, "notification_deliveries")
+                        + " (id, notification_id, notification_created_at, product_id, channel, template_id,"
+                        + " global_template_id, subject, provider_account_id, sender, content, status, recipient_count,"
+                        + " created_at)"
+                        + " VALUES (?, ?, ?, ?, ?,"
+                        + " (SELECT t.id FROM " + table(schemaName, "notification_templates") + " t WHERE t.id = ?),"
+                        + " (SELECT g.id FROM " + table(schemaName, "global_templates") + " g WHERE g.id = ?),"
+                        + " ?, ?, ?, ?::jsonb, 'PENDING', ?, now()) ON CONFLICT DO NOTHING",
+                        deliveryId, id, createdAt, productId, channel, templateId, templateId, subject,
+                        providerAccountId, sender, content(null, body, htmlBody), recipientCount);
+            }
         } else {
             jdbcTemplate.update("INSERT INTO " + table(schemaName, "notifications")
                     + " (id, product_id, module_code, type, template_id, status, recipient_count, created_at)"

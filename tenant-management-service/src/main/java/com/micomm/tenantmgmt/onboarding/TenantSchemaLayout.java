@@ -36,7 +36,11 @@ import java.util.function.Function;
  * <li>{@link #PER_CHANNEL_TEMPLATES} ("8") - "7" with what differs per channel on the channel:
  * notification_deliveries gets template_id / global_template_id (foreign keys) and subject (a
  * searchable column, out of content); notifications loses template_id and recipient_count (the
- * send's total is the sum of its deliveries). Used for every club schema created from now on.</li>
+ * send's total is the sum of its deliveries). Kept for the schemas already created with it.</li>
+ * <li>{@link #TEMPLATE_CONTENTS} ("9") - "8" with templates normalised: notification_templates
+ * holds each template once (module templates and club-wide ones, which replace global_templates)
+ * and notification_template_contents its content per channel (EMAIL, SMS, ...); deliveries
+ * reference a template through one foreign key. Used for every club schema created from now on.</li>
  * </ul>
  *
  * A schema never changes layout: the layout is detected from the tables that
@@ -85,10 +89,20 @@ public enum TenantSchemaLayout {
                         ChannelDeliverySchemaDefinition.createTableStatements(true, true));
                 statements.addAll(ChannelDeliverySchemaDefinition.providerEventStatements());
                 return statements;
+            }),
+
+    TEMPLATE_CONTENTS("9",
+            List.of("notification_provider_events", "notification_recipients", "notification_deliveries",
+                    "notifications", "audit_logs"),
+            clubId -> {
+                List<String> statements = new ArrayList<>(
+                        ChannelDeliverySchemaDefinition.createTableStatements(true, true, true));
+                statements.addAll(ChannelDeliverySchemaDefinition.providerEventStatements());
+                return statements;
             });
 
     /** Layout given to schemas that do not exist yet. */
-    public static final TenantSchemaLayout FOR_NEW_SCHEMAS = PER_CHANNEL_TEMPLATES;
+    public static final TenantSchemaLayout FOR_NEW_SCHEMAS = TEMPLATE_CONTENTS;
 
     private final String version;
     private final List<String> partitionedTablesDropOrder;
@@ -109,10 +123,15 @@ public enum TenantSchemaLayout {
         return Arrays.stream(values()).filter(l -> l.version.equals(version)).findFirst();
     }
 
-    /** Product modules, module templates and global templates: layouts "3" to "8". */
+    /** Product modules, module templates and global templates: layouts "3" to "9". */
     public boolean supportsModules() {
         return this == CLUB_SCOPED || this == CLUB_SCHEMA || this == CHANNEL_DELIVERIES || this == LEAN_RECIPIENTS
-                || this == PROVIDER_EVENTS || this == PER_CHANNEL_TEMPLATES;
+                || this == PROVIDER_EVENTS || this == PER_CHANNEL_TEMPLATES || this == TEMPLATE_CONTENTS;
+    }
+
+    /** Layout "9": templates are notification_templates + notification_template_contents (per channel). */
+    public boolean hasTemplateContents() {
+        return this == TEMPLATE_CONTENTS;
     }
 
     /** Whether tables carry a club_id column that statements must set and filter on (layout "3" only). */
@@ -156,6 +175,11 @@ public enum TenantSchemaLayout {
             // "8" moved the template (and subject) to the deliveries.
             if (hasColumn(scoped, "notification_recipients", "product_id")) {
                 return CHANNEL_DELIVERIES;
+            }
+            // "9" split templates into templates + per-channel contents.
+            if (Boolean.TRUE.equals(scoped.queryForObject(
+                    "SELECT to_regclass('notification_template_contents') IS NOT NULL", Boolean.class))) {
+                return TEMPLATE_CONTENTS;
             }
             if (hasColumn(scoped, "notification_deliveries", "template_id")) {
                 return PER_CHANNEL_TEMPLATES;

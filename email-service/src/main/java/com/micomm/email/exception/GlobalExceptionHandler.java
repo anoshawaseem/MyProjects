@@ -9,6 +9,7 @@ import com.micomm.email.send.Idempotency;
 import com.micomm.email.send.QueueUnavailableException;
 import com.micomm.email.send.SendNotQueuedException;
 import com.micomm.email.template.EmailTemplateNotFoundException;
+import com.micomm.email.template.TemplateNotFoundException;
 import com.micomm.email.tenant.TenantModules;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -53,6 +54,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(EmailTemplateNotFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public ApiResponse<Void> handleTemplateNotFound(EmailTemplateNotFoundException ex) {
+        return ApiResponse.error(ex.getMessage());
+    }
+
+    @ExceptionHandler(TemplateNotFoundException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ApiResponse<Void> handleChannelTemplateNotFound(TemplateNotFoundException ex) {
         return ApiResponse.error(ex.getMessage());
     }
 

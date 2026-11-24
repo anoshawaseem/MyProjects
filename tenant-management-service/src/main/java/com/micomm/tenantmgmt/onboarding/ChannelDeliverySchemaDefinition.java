@@ -6,8 +6,10 @@ import java.util.List;
 /**
  * Idempotent DDL for the channel-deliveries layouts: {@link TenantSchemaLayout#CHANNEL_DELIVERIES}
  * ("5"), {@link TenantSchemaLayout#LEAN_RECIPIENTS} ("6") and {@link TenantSchemaLayout#PROVIDER_EVENTS}
- * ("7", "6" plus provider events) and {@link TenantSchemaLayout#PER_CHANNEL_TEMPLATES} ("8", "7" with
- * template and subject per channel; used for every club schema created from now on). Same as
+ * ("7", "6" plus provider events), {@link TenantSchemaLayout#PER_CHANNEL_TEMPLATES} ("8", "7" with
+ * template and subject per channel) and {@link TenantSchemaLayout#TEMPLATE_CONTENTS} ("9", "8" with
+ * templates normalised into templates + per-channel contents; used for every club schema created
+ * from now on). Same as
  * layout "4" (no club_id: the schema is the club), with sends normalised so one notification can
  * go out on several channels:
  *
@@ -50,9 +52,30 @@ public final class ChannelDeliverySchemaDefinition {
      *                            template_id / recipient_count on notifications
      */
     public static List<String> createTableStatements(boolean leanRecipients, boolean perChannelTemplates) {
+        return createTableStatements(leanRecipients, perChannelTemplates, false);
+    }
+
+    /**
+     * @param templateContents true for layout "9" (implies the other two): templates normalised
+     *                         into notification_templates (one row per template, module or
+     *                         club-wide) + notification_template_contents (one row per channel),
+     *                         and deliveries reference a template through one foreign key
+     */
+    public static List<String> createTableStatements(boolean leanRecipients, boolean perChannelTemplates,
+            boolean templateContents) {
         List<String> statements = new ArrayList<>();
-        List<String> tables = new ArrayList<>(tables());
-        if (perChannelTemplates) {
+        List<String> tables = new ArrayList<>();
+        if (templateContents) {
+            tables.add(TEMPLATES);
+            tables.add(TEMPLATE_CONTENTS);
+        } else {
+            tables.addAll(PER_CHANNEL_ROW_TEMPLATES);
+        }
+        tables.add(USAGE_COUNTERS);
+        if (templateContents) {
+            tables.add(PER_CHANNEL_NOTIFICATIONS);
+            tables.add(TEMPLATE_DELIVERIES);
+        } else if (perChannelTemplates) {
             tables.add(PER_CHANNEL_NOTIFICATIONS);
             tables.add(PER_CHANNEL_DELIVERIES);
         } else {
@@ -68,8 +91,11 @@ public final class ChannelDeliverySchemaDefinition {
         }
         statements.addAll(TenantSchemaDefinition.partitionFunctions());
         statements.addAll(indexes());
+        statements.addAll(templateContents ? TEMPLATE_INDEXES : PER_CHANNEL_ROW_TEMPLATE_INDEXES);
         statements.addAll(leanRecipients ? LEAN_RECIPIENT_INDEXES : PRODUCT_RECIPIENT_INDEXES);
-        if (perChannelTemplates) {
+        if (templateContents) {
+            statements.addAll(TEMPLATE_DELIVERY_INDEXES);
+        } else if (perChannelTemplates) {
             statements.addAll(PER_CHANNEL_TEMPLATE_INDEXES);
         }
         for (String table : TenantSchemaLayout.CHANNEL_DELIVERIES.partitionedTablesDropOrder()) {
@@ -79,8 +105,99 @@ public final class ChannelDeliverySchemaDefinition {
         return statements;
     }
 
-    private static List<String> tables() {
-        return List.of(
+    /**
+     * Layout "9" templates, normalised: what is true of the whole template (its scope, key, name,
+     * status) once here, what differs per channel in {@link #TEMPLATE_CONTENTS}. Module templates
+     * and club-wide ("global") templates share this one table: a global template has neither a
+     * product nor a module, a module template has both.
+     */
+    private static final String TEMPLATES = """
+            CREATE TABLE IF NOT EXISTS notification_templates (
+                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                product_id UUID,
+                module_code VARCHAR(50) {MODULE_CHECK},
+                template_key VARCHAR(100)
+                    CONSTRAINT chk_notification_templates_key CHECK (template_key ~ '^[A-Z][A-Z0-9_]*$'),
+                name VARCHAR(255) NOT NULL,
+                status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'
+                    CONSTRAINT chk_notification_templates_status CHECK (status IN ('ACTIVE', 'INACTIVE')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT chk_notification_templates_scope CHECK ((product_id IS NULL) = (module_code IS NULL)),
+                CONSTRAINT chk_notification_templates_key_module CHECK (template_key IS NULL OR module_code IS NOT NULL)
+            )
+            """;
+
+    /**
+     * Layout "9": one row per channel a template has, keyed by (template, channel). Only the
+     * channel's own fields: an EMAIL subject (required there, never on other channels), the
+     * body (HTML for EMAIL, text otherwise), channel_data (e.g. WhatsApp's approved-template
+     * reference) and the module default version it was copied from, if any.
+     */
+    private static final String TEMPLATE_CONTENTS = """
+            CREATE TABLE IF NOT EXISTS notification_template_contents (
+                template_id UUID NOT NULL
+                    CONSTRAINT fk_notification_template_contents_template
+                    REFERENCES notification_templates (id) ON DELETE CASCADE,
+                channel VARCHAR(20) NOT NULL {CHANNEL_CHECK},
+                subject VARCHAR(500),
+                body TEXT NOT NULL,
+                channel_data JSONB,
+                source_version INTEGER,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT pk_notification_template_contents PRIMARY KEY (template_id, channel),
+                CONSTRAINT chk_notification_template_contents_subject
+                    CHECK ((channel = 'EMAIL') = (subject IS NOT NULL)),
+                CONSTRAINT chk_notification_template_contents_sms_length
+                    CHECK (channel <> 'SMS' OR char_length(body) <= 1600)
+            )
+            """;
+
+    // Layout "9": a template key is unique within its product module; module screens list their
+    // templates newest first; the club-wide templates are listed on their own.
+    private static final List<String> TEMPLATE_INDEXES = List.of("""
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_notification_templates_key
+            ON notification_templates (product_id, module_code, template_key)
+            WHERE template_key IS NOT NULL
+            """, """
+            CREATE INDEX IF NOT EXISTS idx_notification_templates_product_module
+            ON notification_templates (product_id, module_code, created_at DESC)
+            WHERE product_id IS NOT NULL
+            """, """
+            CREATE INDEX IF NOT EXISTS idx_notification_templates_global
+            ON notification_templates (created_at DESC)
+            WHERE product_id IS NULL
+            """);
+
+    // Layouts "5" to "8": one template row per channel, global templates in their own table.
+    private static final List<String> PER_CHANNEL_ROW_TEMPLATE_INDEXES = List.of("""
+            CREATE INDEX IF NOT EXISTS idx_notification_templates_product_module
+            ON notification_templates (product_id, module_code, channel, created_at DESC)
+            """, """
+            CREATE UNIQUE INDEX IF NOT EXISTS uq_notification_templates_key
+            ON notification_templates (product_id, module_code, channel, template_key)
+            WHERE template_key IS NOT NULL
+            """, """
+            CREATE INDEX IF NOT EXISTS idx_global_templates_channel
+            ON global_templates (channel, created_at DESC)
+            """);
+
+    private static final String USAGE_COUNTERS = """
+            CREATE TABLE IF NOT EXISTS usage_counters (
+                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                product_id UUID NOT NULL,
+                metric_name VARCHAR(100) NOT NULL,
+                metric_value BIGINT NOT NULL DEFAULT 0,
+                period_start TIMESTAMPTZ NOT NULL,
+                period_end TIMESTAMPTZ NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                CONSTRAINT uq_usage_counters_product_metric_period
+                    UNIQUE (product_id, metric_name, period_start)
+            )
+            """;
+
+    /** Layouts "5" to "8": one template row per channel, plus a separate table for global templates. */
+    private static final List<String> PER_CHANNEL_ROW_TEMPLATES = List.of(
                 """
                         CREATE TABLE IF NOT EXISTS notification_templates (
                             id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -116,21 +233,7 @@ public final class ChannelDeliverySchemaDefinition {
                             updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
                             CONSTRAINT chk_global_templates_email_subject CHECK (channel <> 'EMAIL' OR subject IS NOT NULL)
                         )
-                        """,
-                """
-                        CREATE TABLE IF NOT EXISTS usage_counters (
-                            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                            product_id UUID NOT NULL,
-                            metric_name VARCHAR(100) NOT NULL,
-                            metric_value BIGINT NOT NULL DEFAULT 0,
-                            period_start TIMESTAMPTZ NOT NULL,
-                            period_end TIMESTAMPTZ NOT NULL,
-                            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                            CONSTRAINT uq_usage_counters_product_metric_period
-                                UNIQUE (product_id, metric_name, period_start)
-                        )
                         """);
-    }
 
     // One row per send, whatever channels it uses. status sums up its deliveries.
     private static final String NOTIFICATIONS = """
@@ -246,6 +349,51 @@ public final class ChannelDeliverySchemaDefinition {
                                 FOREIGN KEY (global_template_id) REFERENCES global_templates (id) ON DELETE SET NULL
                         ) PARTITION BY RANGE (notification_created_at)
                         """;
+
+    /**
+     * Layout "9" delivery: as layout "8", but module and club-wide templates are one table, so a
+     * delivery points at its template through a single foreign key. Deleting a template keeps
+     * the history: content and subject still hold what was sent.
+     */
+    private static final String TEMPLATE_DELIVERIES = """
+                        CREATE TABLE IF NOT EXISTS notification_deliveries (
+                            id UUID NOT NULL DEFAULT gen_random_uuid(),
+                            notification_id UUID NOT NULL,
+                            notification_created_at TIMESTAMPTZ NOT NULL,
+                            product_id UUID NOT NULL,
+                            channel VARCHAR(20) NOT NULL {CHANNEL_CHECK},
+                            template_id UUID,
+                            subject VARCHAR(500),
+                            provider_account_id UUID,
+                            sender VARCHAR(320),
+                            content JSONB NOT NULL,
+                            status VARCHAR(50) NOT NULL DEFAULT 'PENDING',
+                            recipient_count INTEGER NOT NULL DEFAULT 0,
+                            success_count INTEGER NOT NULL DEFAULT 0,
+                            failure_count INTEGER NOT NULL DEFAULT 0,
+                            sent_at TIMESTAMPTZ,
+                            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                            CONSTRAINT pk_notification_deliveries PRIMARY KEY (id, notification_created_at),
+                            CONSTRAINT uq_notification_deliveries_channel UNIQUE (notification_id, notification_created_at, channel),
+                            CONSTRAINT uq_notification_deliveries_product UNIQUE (id, notification_created_at, product_id),
+                            CONSTRAINT chk_notification_deliveries_email_subject
+                                CHECK (channel <> 'EMAIL' OR subject IS NOT NULL),
+                            CONSTRAINT chk_notification_deliveries_content_no_subject
+                                CHECK (NOT content ? 'subject'),
+                            CONSTRAINT fk_notification_deliveries_notification
+                                FOREIGN KEY (notification_id, notification_created_at, product_id)
+                                REFERENCES notifications (id, created_at, product_id) ON DELETE CASCADE,
+                            CONSTRAINT fk_notification_deliveries_template
+                                FOREIGN KEY (template_id) REFERENCES notification_templates (id) ON DELETE SET NULL
+                        ) PARTITION BY RANGE (notification_created_at)
+                        """;
+
+    // Layout "9": "sends that used this template", and what ON DELETE SET NULL looks up.
+    private static final List<String> TEMPLATE_DELIVERY_INDEXES = List.of("""
+            CREATE INDEX IF NOT EXISTS idx_notification_deliveries_template
+            ON notification_deliveries (template_id)
+            WHERE template_id IS NOT NULL
+            """);
 
     private static final String AUDIT_LOGS = """
                         CREATE TABLE IF NOT EXISTS audit_logs (
@@ -420,19 +568,7 @@ public final class ChannelDeliverySchemaDefinition {
                         ON notification_recipients (provider_message_id)
                         WHERE provider_message_id IS NOT NULL
                         """,
-                """
-                        CREATE INDEX IF NOT EXISTS idx_notification_templates_product_module
-                        ON notification_templates (product_id, module_code, channel, created_at DESC)
-                        """,
-                """
-                        CREATE UNIQUE INDEX IF NOT EXISTS uq_notification_templates_key
-                        ON notification_templates (product_id, module_code, channel, template_key)
-                        WHERE template_key IS NOT NULL
-                        """,
-                """
-                        CREATE INDEX IF NOT EXISTS idx_global_templates_channel
-                        ON global_templates (channel, created_at DESC)
-                        """,
+                // (Template indexes depend on the layout: TEMPLATE_INDEXES / PER_CHANNEL_ROW_TEMPLATE_INDEXES.)
                 """
                         CREATE INDEX IF NOT EXISTS idx_audit_logs_created
                         ON audit_logs (created_at DESC, id DESC)

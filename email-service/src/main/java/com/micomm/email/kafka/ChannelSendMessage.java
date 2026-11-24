@@ -26,6 +26,8 @@ public record ChannelSendMessage(
         UUID productId,
         String channel,
         String moduleCode,
+        // The template the text came from; null for inline text and in messages published before it was added.
+        UUID templateId,
         String type,
         String text,
         List<String> recipients,

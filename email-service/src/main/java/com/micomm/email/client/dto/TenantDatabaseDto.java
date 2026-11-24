@@ -18,9 +18,12 @@ import java.util.List;
  * <li>"7" - "6" plus notification_provider_events, the provider's webhook events per
  * recipient</li>
  * <li>"8" - "7" with template (template_id / global_template_id) and subject columns per
- * delivery; notifications has no template_id or recipient_count (clubs created since)</li>
+ * delivery; notifications has no template_id or recipient_count</li>
+ * <li>"9" - "8" with templates normalised: notification_templates (one row per template; module
+ * templates and club-wide ones, product_id / module_code NULL) + notification_template_contents
+ * (one row per channel); deliveries have template_id only (clubs created since)</li>
  * </ul>
- * In "3" to "8" templates belong to a product module, and enabledModules lists the modules
+ * In "3" to "9" templates belong to a product module (or, from "3", are global), and enabledModules lists the modules
  * this club has switched on for the product.
  * clubName / productName fill the {{clubName}} / {{productName}} merge fields of sends.
  */
@@ -34,6 +37,7 @@ public record TenantDatabaseDto(String schemaName, String schemaVersion, List<St
     public static final String LEAN_RECIPIENTS_LAYOUT = "6";
     public static final String PROVIDER_EVENTS_LAYOUT = "7";
     public static final String PER_CHANNEL_TEMPLATES_LAYOUT = "8";
+    public static final String TEMPLATE_CONTENTS_LAYOUT = "9";
 
     public TenantDatabaseDto {
         enabledModules = enabledModules != null ? List.copyOf(enabledModules) : List.of();
@@ -68,18 +72,26 @@ public record TenantDatabaseDto(String schemaName, String schemaVersion, List<St
                 || hasProviderEvents();
     }
 
-    /** Layouts "7" and "8": notification_provider_events stores each provider webhook event per recipient. */
+    /** Layouts "7" to "9": notification_provider_events stores each provider webhook event per recipient. */
     public boolean hasProviderEvents() {
         return PROVIDER_EVENTS_LAYOUT.equals(schemaVersion) || perChannelTemplates();
     }
 
     /**
-     * Layout "8": deliveries carry the channel's template (template_id or global_template_id) and
-     * subject as columns, content has no subject, and notifications has no template_id or
-     * recipient_count.
+     * Layouts "8" and "9": deliveries carry the channel's template and subject as columns,
+     * content has no subject, and notifications has no template_id or recipient_count.
      */
     public boolean perChannelTemplates() {
-        return PER_CHANNEL_TEMPLATES_LAYOUT.equals(schemaVersion);
+        return PER_CHANNEL_TEMPLATES_LAYOUT.equals(schemaVersion) || templateContents();
+    }
+
+    /**
+     * Layout "9": templates are notification_templates + notification_template_contents (one row
+     * per channel), global templates included (no product / module); deliveries reference them
+     * through template_id alone.
+     */
+    public boolean templateContents() {
+        return TEMPLATE_CONTENTS_LAYOUT.equals(schemaVersion);
     }
 
     /** Layout "5" only: notification_recipients also carry product_id (and their own created_at). */

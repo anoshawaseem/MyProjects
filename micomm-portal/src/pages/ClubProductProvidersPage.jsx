@@ -461,6 +461,15 @@ export default function ClubProductProvidersPage() {
                                             Test Send SMS
                                         </Link>
                                     )}
+                                    {assignments.SMS && (
+                                        <Link
+                                            to={`/clubs/${clubId}/products/${selectedProductId}/sms-templates`}
+                                            className="btn-primary self-start"
+                                        >
+                                            <FileText className="w-4 h-4" />
+                                            SMS Templates
+                                        </Link>
+                                    )}
                                 </div>
                             )}
 

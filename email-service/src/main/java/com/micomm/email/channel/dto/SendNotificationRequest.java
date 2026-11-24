@@ -19,6 +19,11 @@ import jakarta.validation.constraints.Size;
  * (escaped, line breaks kept). SMS / WHATSAPP: text = sms.text / whatsapp.text, else title and
  * body on separate lines.
  *
+ * Template (clubs on layout "9"): {@code templateId}, or {@code moduleCode} + {@code templateKey}
+ * (e.g. MEMBERSHIP / WELCOME). Each channel then uses, in order: its own override in the request,
+ * the template's content for that channel, title / body. A send from a module template keeps that
+ * module when the request names none.
+ *
  * Recipients: each person gives the addresses they have: email, phone (SMS, and WhatsApp unless
  * whatsapp is given) and whatsapp. Each channel goes to the recipients with an address for it;
  * every recipient needs an address on at least one requested channel.
@@ -34,6 +39,8 @@ public record SendNotificationRequest(
                 message = "must be EMAIL, SMS or WHATSAPP") String> channels,
         @Size(max = 50) String moduleCode,
         @Pattern(regexp = "^(?i)(TRANSACTIONAL|CAMPAIGN)$", message = "must be TRANSACTIONAL or CAMPAIGN") String type,
+        UUID templateId,
+        @Size(max = 100) @Pattern(regexp = "^[A-Z][A-Z0-9_]*$") String templateKey,
         @Size(max = 500) String title,
         @Size(max = 100_000) String body,
         @Valid EmailContent email,

@@ -38,28 +38,45 @@ public class GlobalEmailTemplateRepository {
 
     private static final String COLUMNS = "id, name, subject, body, created_at, updated_at";
 
-    private final JdbcTemplate jdbcTemplate;
+    private static final String EMAIL = "EMAIL";
+    private static final TemplateRepository.Scope GLOBAL = TemplateRepository.Scope.globalOnly();
 
-    public GlobalEmailTemplateRepository(JdbcTemplate platformJdbcTemplate) {
+    private final JdbcTemplate jdbcTemplate;
+    private final TemplateRepository templates;
+
+    public GlobalEmailTemplateRepository(JdbcTemplate platformJdbcTemplate, TemplateRepository templates) {
         this.jdbcTemplate = platformJdbcTemplate;
+        this.templates = templates;
     }
 
+    /** Layout "9" keeps club-wide templates in notification_templates (no product / module), so it always has them. */
     public boolean supported(TenantDatabaseDto tenant) {
-        return tenant.supportsModules() && Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+        return tenant.templateContents() || tenant.supportsModules() && Boolean.TRUE.equals(jdbcTemplate.queryForObject(
                 "SELECT to_regclass(?) IS NOT NULL", Boolean.class, table(tenant.schemaName(), "global_templates")));
     }
 
     public List<EmailTemplateDto> findAll(TenantDatabaseDto tenant, UUID clubId) {
+        if (tenant.templateContents()) {
+            return templates.findAll(tenant, GLOBAL, EMAIL).stream()
+                    .flatMap(t -> EmailTemplateRepository.asEmail(t).stream()).toList();
+        }
         return jdbcTemplate.query("SELECT " + COLUMNS + " FROM " + table(tenant.schemaName(), "global_templates")
                 + " WHERE true" + filter(tenant) + " ORDER BY created_at DESC", ROW_MAPPER, args(tenant, clubId));
     }
 
     public Optional<EmailTemplateDto> findById(TenantDatabaseDto tenant, UUID clubId, UUID id) {
+        if (tenant.templateContents()) {
+            return templates.findById(tenant, GLOBAL, id).flatMap(EmailTemplateRepository::asEmail);
+        }
         return jdbcTemplate.query("SELECT " + COLUMNS + " FROM " + table(tenant.schemaName(), "global_templates")
                 + " WHERE id = ?" + filter(tenant), ROW_MAPPER, args(tenant, clubId, id)).stream().findFirst();
     }
 
     public UUID create(TenantDatabaseDto tenant, UUID clubId, String name, String subject, String body) {
+        if (tenant.templateContents()) {
+            return templates.create(tenant, null, null, null, name,
+                    List.of(new TemplateRepository.Content(EMAIL, subject, body)));
+        }
         UUID id = UUID.randomUUID();
         if (tenant.hasClubIdColumn()) {
             jdbcTemplate.update("INSERT INTO " + table(tenant.schemaName(), "global_templates")
@@ -74,12 +91,19 @@ public class GlobalEmailTemplateRepository {
     }
 
     public boolean update(TenantDatabaseDto tenant, UUID clubId, UUID id, String name, String subject, String body) {
+        if (tenant.templateContents()) {
+            return findById(tenant, clubId, id).isPresent()
+                    && templates.putContent(tenant, GLOBAL, id, name, new TemplateRepository.Content(EMAIL, subject, body));
+        }
         return jdbcTemplate.update("UPDATE " + table(tenant.schemaName(), "global_templates")
                 + " SET name = ?, subject = ?, body = ?, updated_at = now() WHERE id = ?" + filter(tenant),
                 args(tenant, clubId, name, subject, body, id)) > 0;
     }
 
     public boolean delete(TenantDatabaseDto tenant, UUID clubId, UUID id) {
+        if (tenant.templateContents()) {
+            return templates.deleteContent(tenant, GLOBAL, id, EMAIL);
+        }
         return jdbcTemplate.update("DELETE FROM " + table(tenant.schemaName(), "global_templates")
                 + " WHERE id = ?" + filter(tenant), args(tenant, clubId, id)) > 0;
     }

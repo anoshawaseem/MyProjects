@@ -21,8 +21,10 @@ import java.util.UUID;
  * (unchanged behaviour)</li>
  * <li>notifications ("2"): notification_templates rows with channel = 'EMAIL',
  * scoped to the product</li>
- * <li>"3" and "4": notification_templates rows with channel = 'EMAIL', scoped to
+ * <li>"3" to "8": notification_templates rows with channel = 'EMAIL', scoped to
  * product_id (plus club_id in "3") and to the given product modules</li>
+ * <li>"9": templates with EMAIL content in the normalised tables ({@link TemplateRepository});
+ * deleting an email template removes its EMAIL content, and the template with its last channel</li>
  * </ul>
  * For layouts "3" and "4", {@code modules} is the set of modules the caller may see;
  * an empty set matches nothing. It is ignored for the older layouts.
@@ -30,7 +32,10 @@ import java.util.UUID;
 @Component
 public class EmailTemplateRepository {
 
+    private static final String EMAIL = "EMAIL";
+
     private final JdbcTemplate jdbcTemplate;
+    private final TemplateRepository templates;
 
     private static final RowMapper<EmailTemplateDto> ROW_MAPPER = (rs, rowNum) -> new EmailTemplateDto(
             UUID.fromString(rs.getString("id")),
@@ -51,8 +56,17 @@ public class EmailTemplateRepository {
     private static final String MODULE_COLUMNS = ", module_code, template_key";
     private static final String NO_MODULE_COLUMNS = ", NULL AS module_code, NULL AS template_key";
 
-    public EmailTemplateRepository(JdbcTemplate platformJdbcTemplate) {
+    public EmailTemplateRepository(JdbcTemplate platformJdbcTemplate, TemplateRepository templates) {
         this.jdbcTemplate = platformJdbcTemplate;
+        this.templates = templates;
+    }
+
+    /** A layout "9" template as an email template: its EMAIL content, if it has one. */
+    static Optional<EmailTemplateDto> asEmail(TemplateDto template) {
+        return template.content(EMAIL).map(c -> new EmailTemplateDto(template.id(), template.moduleCode(),
+                template.templateKey(), template.name(), c.subject(), c.body(), template.createdAt(),
+                c.updatedAt() != null && template.updatedAt() != null && c.updatedAt().isAfter(template.updatedAt())
+                        ? c.updatedAt() : template.updatedAt()));
     }
 
     /** Table, selected columns and the row filter (and its arguments) every statement applies. */
@@ -88,6 +102,10 @@ public class EmailTemplateRepository {
 
     public List<EmailTemplateDto> findAll(TenantDatabaseDto tenant, UUID clubId, UUID productId,
             List<String> modules) {
+        if (tenant.templateContents()) {
+            return templates.findAll(tenant, TemplateRepository.Scope.modules(productId, modules), EMAIL).stream()
+                    .flatMap(t -> asEmail(t).stream()).toList();
+        }
         Scope s = scope(tenant, clubId, productId, modules);
         return jdbcTemplate.query(
                 "SELECT " + s.columns() + " FROM " + s.table() + " WHERE true" + s.filter()
@@ -98,6 +116,10 @@ public class EmailTemplateRepository {
 
     public Optional<EmailTemplateDto> findById(TenantDatabaseDto tenant, UUID clubId, UUID productId,
             List<String> modules, UUID id) {
+        if (tenant.templateContents()) {
+            return templates.findById(tenant, TemplateRepository.Scope.modules(productId, modules), id)
+                    .flatMap(EmailTemplateRepository::asEmail);
+        }
         Scope s = scope(tenant, clubId, productId, modules);
         List<EmailTemplateDto> results = jdbcTemplate.query(
                 "SELECT " + s.columns() + " FROM " + s.table() + " WHERE id = ?" + s.filter(),
@@ -109,6 +131,10 @@ public class EmailTemplateRepository {
     /** Layouts "3" and "4" only: the club's template for a module template type (e.g. MEMBERSHIP / WELCOME). */
     public Optional<EmailTemplateDto> findByKey(TenantDatabaseDto tenant, UUID clubId, UUID productId,
             String moduleCode, String templateKey) {
+        if (tenant.templateContents()) {
+            return templates.findByKey(tenant, productId, moduleCode, templateKey)
+                    .flatMap(EmailTemplateRepository::asEmail);
+        }
         Scope s = scope(tenant, clubId, productId, List.of(moduleCode));
         List<EmailTemplateDto> results = jdbcTemplate.query(
                 "SELECT " + s.columns() + " FROM " + s.table() + " WHERE template_key = ?" + s.filter()
@@ -121,6 +147,10 @@ public class EmailTemplateRepository {
     /** moduleCode / templateKey are stored for layouts "3" and "4" only (the caller enforces that). */
     public UUID create(TenantDatabaseDto tenant, UUID clubId, UUID productId, String moduleCode,
             String templateKey, String name, String subject, String body) {
+        if (tenant.templateContents()) {
+            return templates.create(tenant, productId, moduleCode, templateKey, name,
+                    List.of(new TemplateRepository.Content(EMAIL, subject, body)));
+        }
         UUID id = UUID.randomUUID();
         if (tenant.hasClubIdColumn()) {
             jdbcTemplate.update(
@@ -155,6 +185,13 @@ public class EmailTemplateRepository {
 
     public boolean update(TenantDatabaseDto tenant, UUID clubId, UUID productId, List<String> modules, UUID id,
             String name, String subject, String body) {
+        if (tenant.templateContents()) {
+            // Only a template that is an email template (has EMAIL content) can be updated through here.
+            TemplateRepository.Scope scope = TemplateRepository.Scope.modules(productId, modules);
+            return templates.findById(tenant, scope, id).flatMap(EmailTemplateRepository::asEmail).isPresent()
+                    && templates.putContent(tenant, scope, id, name,
+                            new TemplateRepository.Content(EMAIL, subject, body));
+        }
         Scope s = scope(tenant, clubId, productId, modules);
         int rows = jdbcTemplate.update(
                 "UPDATE " + s.table() + " SET name = ?, subject = ?, body = ?, updated_at = now() WHERE id = ?"
@@ -164,7 +201,11 @@ public class EmailTemplateRepository {
         return rows > 0;
     }
 
+    /** Layout "9": removes the template's EMAIL content (and the template, if that was its only channel). */
     public boolean delete(TenantDatabaseDto tenant, UUID clubId, UUID productId, List<String> modules, UUID id) {
+        if (tenant.templateContents()) {
+            return templates.deleteContent(tenant, TemplateRepository.Scope.modules(productId, modules), id, EMAIL);
+        }
         Scope s = scope(tenant, clubId, productId, modules);
         int rows = jdbcTemplate.update("DELETE FROM " + s.table() + " WHERE id = ?" + s.filter(), s.argsWith(id));
         return rows > 0;
