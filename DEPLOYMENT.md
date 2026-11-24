@@ -110,8 +110,20 @@ rm admin.sql
 ```
 
 Run it only after tenant-management-service has started once (its migrations create the `users`
-table). Sign in to the portal with that email and password; clubs, their admins, products and
-provider accounts are then all created in the portal.
+table). Sign in to the portal with that email and password; clubs, products and provider accounts
+are then created in the portal.
+
+The portal has no user management yet: every further user is added the same way. For a club
+admin (`TENANT_ADMIN`, limited to one club), insert the row by hand with the club's id:
+
+```sql
+INSERT INTO users (email, password_hash, full_name, role, club_id, status)
+VALUES ('admin@club.com', '<bcrypt hash>', 'Club Admin', 'TENANT_ADMIN',
+        (SELECT id FROM clubs WHERE slug = '<club slug>'), 'ACTIVE');
+```
+
+(Get a bcrypt hash with `node -e "console.log(require('bcryptjs').hashSync(process.env.P, 10))"`
+and the password in `P`.)
 
 ## 6. Local development
 
