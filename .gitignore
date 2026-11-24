@@ -33,3 +33,12 @@ build/
 .vscode/
 
 *.log
+
+### Dependencies ###
+node_modules/
+
+### Local settings and secrets (never commit) ###
+**/config/local.yml
+.env
+.env.*
+!.env.example

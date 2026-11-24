@@ -1,0 +1,137 @@
+# Deploying MiComm
+
+MiComm is two Spring Boot services, a React portal, PostgreSQL and Kafka.
+
+| Part | What it is | Port | Build output |
+|---|---|---|---|
+| tenant-management-service | Login and JWTs, clubs, onboarding, products, providers, API keys, OAuth token endpoint | 8081 | `tenant-management-service/target/tenant-management-service-*.jar` |
+| email-service | Send and read API, templates, Kafka send workers | 8082 | `email-service/target/email-service-*.jar` |
+| micomm-portal | Admin web app (static files) | — | `micomm-portal/dist/` |
+| PostgreSQL 16 | `micomm_control` (shared setup) and `micomm_platform` (one schema per club) | 5432 | — |
+| Kafka 3.x / 4.x | Topics `email.send.v1`, `notification.send.v1`, `email.result.v1` (the email-service creates them) | 9092 | — |
+
+The email-service also needs outbound HTTPS to SendGrid and Twilio, and SMTP (587/465) to clubs' mail servers.
+
+## 1. Build
+
+Requires JDK 21 (`JAVA_HOME`) and Node.js 20+.
+
+```bash
+# Both services and the shared library; runnable jars land in each service's target/
+./mvnw -B clean package            # add -DskipTests to skip the tests
+
+# Portal: the API addresses are baked in at build time
+cd micomm-portal
+npm ci
+VITE_API_BASE_URL=https://<domain>/tm-api \
+VITE_EMAIL_API_BASE_URL=https://<domain>/api/v1 \
+npm run build                      # static files in dist/
+```
+
+No Maven toolchains file is needed: the build uses `JAVA_HOME`. Developers whose default JDK is
+not 21 can register a JDK 21 in `~/.m2/toolchains.xml`; when that file exists the
+`jdk21-toolchain` profile switches on and uses it (turn it off with `-P!jdk21-toolchain`). See
+`micomm-portal/.env.example` for the portal's variables.
+
+## 2. Database
+
+Create the two databases and one account that owns them; the account must be able to create
+schemas in `micomm_platform` (onboarding creates a `tenant_<club slug>` schema per club).
+
+```sql
+CREATE ROLE micomm LOGIN PASSWORD '<strong password>';
+CREATE DATABASE micomm_control OWNER micomm;
+CREATE DATABASE micomm_platform OWNER micomm;
+```
+
+Tables are created by the services, not by hand:
+- tenant-management-service runs its Flyway migrations on `micomm_control` at startup;
+- onboarding a club creates that club's schema in `micomm_platform`;
+- email-service creates `email_service.send_idempotency` at startup.
+
+## 3. Environment variables
+
+Secrets have **no defaults**: a service does not start until they are set.
+
+| Variable | tenant-management | email-service | Notes |
+|---|---|---|---|
+| `JWT_SECRET` | required | required | Base64 key, at least 32 bytes. **Same value in both.** Generate with `openssl rand -base64 48`. |
+| `INTERNAL_API_KEY` | required | required | Random string, **same value in both**. Protects `/internal/**`. |
+| `DB_USERNAME` / `DB_PASSWORD` | required | required | The database account from step 2. |
+| `DB_HOST` / `DB_PORT` | optional | optional | Default `localhost` / `5432`. |
+| `CONTROL_DB_NAME` / `PLATFORM_DB_NAME` | optional | `PLATFORM_DB_NAME` | Default `micomm_control` / `micomm_platform`. |
+| `CORS_ALLOWED_ORIGINS` | recommended | recommended | The portal's origin(s), comma-separated, e.g. `https://micomm.globalnorthstar.net`. Default `http://localhost:5173`. |
+| `OAUTH_TOKEN_AUDIENCE` | recommended | — | The public token URL, e.g. `https://<domain>/tm-api/oauth/token`. Partner apps put exactly this in their assertions' `aud`. |
+| `KAFKA_BOOTSTRAP_SERVERS` | — | optional | Default `localhost:9092`. |
+| `TENANT_MGMT_BASE_URL` | — | optional | How email-service reaches tenant-management, default `http://localhost:8081`. Use the internal address, not the public one. |
+
+Any other setting in the `application.yml` files can be overridden the same way (Spring maps
+`MICOMM_PARTITIONING_MONTHS_AHEAD` to `micomm.partitioning.months-ahead`, for example).
+
+## 4. Run
+
+Start Kafka and PostgreSQL, then tenant-management-service (its migrations must finish first),
+then email-service:
+
+```bash
+java -jar tenant-management-service/target/tenant-management-service-*.jar
+java -jar email-service/target/email-service-*.jar
+```
+
+Serve `micomm-portal/dist/` as static files, with every unknown path falling back to `index.html`
+(the portal uses browser routes such as `/clubs/<id>/providers`).
+
+### Reverse proxy
+
+Never expose `/internal/**` of tenant-management-service publicly: it returns club schema names
+and provider credentials, protected only by `INTERNAL_API_KEY`. Example Nginx locations, with the
+portal and both APIs on one domain:
+
+```nginx
+location /tm-api/internal/ { return 404; }
+location /tm-api/ { proxy_pass http://127.0.0.1:8081/; }
+location /api/    { proxy_pass http://127.0.0.1:8082/api/; }
+location /        { root /srv/micomm-portal; try_files $uri /index.html; }
+```
+
+With `CORS_ALLOWED_ORIGINS` set to the portal's origin, the proxy no longer needs to remove the
+browser's `Origin` header.
+
+## 5. Create the first admin user
+
+There is no sign-up endpoint. Create the first platform admin with the helper script, which
+prints the SQL with a bcrypt hash of the password:
+
+```bash
+npm install          # repo root, once (installs bcryptjs)
+ADMIN_PASSWORD='<password>' node scripts/create-admin.mjs admin@example.com "Admin Name" > admin.sql
+psql -h <host> -U micomm -d micomm_control -f admin.sql
+rm admin.sql
+```
+
+Run it only after tenant-management-service has started once (its migrations create the `users`
+table). Sign in to the portal with that email and password; clubs, their admins, products and
+provider accounts are then all created in the portal.
+
+## 6. Local development
+
+```bash
+cp tenant-management-service/config/local.example.yml tenant-management-service/config/local.yml
+cp email-service/config/local.example.yml email-service/config/local.yml
+cp micomm-portal/.env.example micomm-portal/.env
+# fill in the local.yml files (same JWT secret and internal key in both)
+
+./mvnw -pl common-lib install                       # after changing common-lib
+./mvnw -pl tenant-management-service spring-boot:run
+./mvnw -pl email-service spring-boot:run
+cd micomm-portal && npm install && npm run dev      # http://localhost:5173
+```
+
+`config/local.yml` and `.env` are git-ignored; never commit secrets.
+
+## Checks after deploying
+
+1. Both services log `Started ...Application`; tenant-management logs the Flyway migrations.
+2. Sign in to the portal with the first admin.
+3. Create and onboard a test club: its `tenant_<slug>` schema appears in `micomm_platform`.
+4. `https://<domain>/tm-api/internal/...` returns 404 from outside.

@@ -1,9 +1,14 @@
 server:
   port: 8082
 
+# Secrets have no defaults: set them as environment variables (see DEPLOYMENT.md), or for local
+# development in config/local.yml next to where the service runs (git-ignored; see
+# config/local.example.yml).
 spring:
   application:
     name: email-service
+  config:
+    import: "optional:file:./config/local.yml"
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     producer:
@@ -20,7 +25,8 @@ spring:
 
 micomm:
   jwt:
-    secret: "dGhpc2lzYXRlc3RzZWNyZXRrZXlmb3Jqd3RzaWduaW5nMzJieXRlcw=="
+    # Must be the same as tenant-management-service's (it signs the tokens this service verifies).
+    secret: ${JWT_SECRET}
     access-token-expiry-minutes: 120
 
   email:
@@ -36,15 +42,21 @@ micomm:
     base-url: ${TWILIO_BASE_URL:https://api.twilio.com}
 
   internal:
-    api-key: ${INTERNAL_API_KEY:change-me-in-prod}
+    # Shared with tenant-management-service.
+    api-key: ${INTERNAL_API_KEY}
     tenant-management-base-url: ${TENANT_MGMT_BASE_URL:http://localhost:8081}
 
+  # The shared database with one schema per club.
   provisioning:
-    host: localhost
-    port: 5432
-    shared-database-name: micomm_platform
-    admin-username: postgres
-    admin-password: root
+    host: ${DB_HOST:localhost}
+    port: ${DB_PORT:5432}
+    shared-database-name: ${PLATFORM_DB_NAME:micomm_platform}
+    admin-username: ${DB_USERNAME}
+    admin-password: ${DB_PASSWORD}
+
+  cors:
+    # The portal's origin(s), comma-separated, e.g. https://micomm.globalnorthstar.net
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
 
 kafka:
   topics:

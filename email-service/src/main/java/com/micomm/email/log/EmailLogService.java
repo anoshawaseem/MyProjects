@@ -54,10 +54,11 @@ public class EmailLogService {
 
         // Fetch one extra row to know whether another page exists.
         List<EmailLogSummaryDto> rows = tenant.usesNotificationsLayout()
-                ? notificationRepository.findSummaries(tenant, clubId, productId, null, EMAIL, range.start(),
+                ? notificationRepository.findSummaries(tenant, clubId, productId, null, EMAIL, null, range.start(),
                         range.end(), after != null ? after.createdAt() : null, after != null ? after.id() : null,
                         pageSize + 1).stream().map(EmailLogService::toEmailLog).toList()
-                : repository.findSummaries(tenant.schemaName(), productId, range.start(), range.end(),
+                // No subject filter (null): the email log lists every send in the range.
+                : repository.findSummaries(tenant.schemaName(), productId, null, range.start(), range.end(),
                         after != null ? after.createdAt() : null, after != null ? after.id() : null, pageSize + 1);
 
         Page<EmailLogSummaryDto> page = KeysetPaging.page(rows, pageSize);

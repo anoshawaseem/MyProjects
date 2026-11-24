@@ -1,0 +1,15 @@
+# Local development settings for tenant-management-service.
+# Copy to config/local.yml (git-ignored) and fill in. On servers, use environment variables
+# instead (see DEPLOYMENT.md). JWT secret and internal key must match email-service's.
+micomm:
+  jwt:
+    secret: "<base64 key, at least 32 bytes: node -e \"console.log(require('crypto').randomBytes(48).toString('base64'))\">"
+  internal:
+    api-key: "<random string>"
+  provisioning:
+    admin-username: postgres
+    admin-password: "<your local postgres password>"
+spring:
+  datasource:
+    username: postgres
+    password: "<your local postgres password>"

@@ -48,7 +48,7 @@ class OAuthTokenServiceTest {
     @BeforeEach
     void setUp() throws Exception {
         JwtProperties props = new JwtProperties();
-        props.setSecret("dGhpc2lzYXRlc3RzZWNyZXRrZXlmb3Jqd3RzaWduaW5nMzJieXRlcw==");
+        props.setSecret("dW5pdC10ZXN0LW9ubHkta2V5LW5vdC11c2VkLWFueXdoZXJlLWVsc2U=");
         jwtTokenProvider = new JwtTokenProvider(props);
         service = new OAuthTokenService(repository, jwtTokenProvider, mock(ClubAuditLog.class), new ObjectMapper(),
                 List.of(AUD), Duration.ofMinutes(15), Duration.ofMinutes(5), Duration.ofSeconds(30));

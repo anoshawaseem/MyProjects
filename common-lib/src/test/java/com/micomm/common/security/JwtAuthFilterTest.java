@@ -23,7 +23,7 @@ class JwtAuthFilterTest {
 
     private static JwtTokenProvider provider() {
         JwtProperties props = new JwtProperties();
-        props.setSecret("dGhpc2lzYXRlc3RzZWNyZXRrZXlmb3Jqd3RzaWduaW5nMzJieXRlcw==");
+        props.setSecret("dW5pdC10ZXN0LW9ubHkta2V5LW5vdC11c2VkLWFueXdoZXJlLWVsc2U=");
         return new JwtTokenProvider(props);
     }
 

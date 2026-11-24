@@ -46,31 +46,46 @@
                 </plugin>
             </plugins>
         </pluginManagement>
-        <plugins>
-            <!--
-              Compile, test and spring-boot:run with the JDK 21 registered in ~/.m2/toolchains.xml,
-              whatever JAVA_HOME points to (it can stay on JDK 17 for other projects).
-            -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-toolchains-plugin</artifactId>
-                <version>3.2.0</version>
-                <executions>
-                    <execution>
-                        <goals>
-                            <goal>toolchain</goal>
-                        </goals>
-                    </execution>
-                </executions>
-                <configuration>
-                    <toolchains>
-                        <jdk>
-                            <version>${java.version}</version>
-                        </jdk>
-                    </toolchains>
-                </configuration>
-            </plugin>
-        </plugins>
     </build>
+
+    <profiles>
+        <!--
+          Developer machines whose JAVA_HOME is another JDK (e.g. 17 for other projects): when
+          ~/.m2/toolchains.xml exists, compile, test and spring-boot:run use the JDK 21 registered
+          there. Without that file (servers, CI) this profile is off and the build uses JAVA_HOME,
+          which must then be JDK 21. Force it off with -P!jdk21-toolchain.
+        -->
+        <profile>
+            <id>jdk21-toolchain</id>
+            <activation>
+                <file>
+                    <exists>${user.home}/.m2/toolchains.xml</exists>
+                </file>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-toolchains-plugin</artifactId>
+                        <version>3.2.0</version>
+                        <executions>
+                            <execution>
+                                <goals>
+                                    <goal>toolchain</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                        <configuration>
+                            <toolchains>
+                                <jdk>
+                                    <version>${java.version}</version>
+                                </jdk>
+                            </toolchains>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 
 </project>
