@@ -7,14 +7,17 @@ key, exchanges it for a 15-minute access token and calls the API with that token
 
 ## 1. Values the app needs (configuration, never hard-coded)
 
-| Setting | Example (local dev) | Notes |
-|---|---|---|
-| `MICOMM_TOKEN_URL` | `http://localhost:8081/oauth/token` | Must exactly equal the assertion's `aud` claim. |
-| `MICOMM_API_BASE_URL` | `http://localhost:8082` | Messaging API. |
-| `MICOMM_CLIENT_ID` | `mcc_2nznk5efmiig3j8n` | From the club's **Apps** page in the MiComm portal. |
-| `MICOMM_PRIVATE_KEY` | path to `private.pem` or its PEM text | EC P-256 (ES256) or RSA 2048+ (RS256). Secret: load from a secret store / env, never commit. |
-| `MICOMM_CLUB_ID` | `04888ec2-d26f-4d4b-93a8-0334f0da3de9` | The app is bound to this one club. |
-| `MICOMM_PRODUCT_ID` | `f721333c-d2ff-4276-a09e-0e8a573d562d` | The club's product the messages are sent for. |
+| Setting | Live (micomm.globalnorthstar.net) | Local development | Notes |
+|---|---|---|---|
+| `MICOMM_TOKEN_URL` | `https://micomm.globalnorthstar.net/tm-api/oauth/token` | `http://localhost:8081/oauth/token` | Must exactly equal the assertion's `aud` claim. |
+| `MICOMM_API_BASE_URL` | `https://micomm.globalnorthstar.net` | `http://localhost:8082` | Messaging API; the paths below (`/api/v1/...`) are appended to it. |
+| `MICOMM_CLIENT_ID` | from the portal | e.g. `mcc_2nznk5efmiig3j8n` | The club's **Apps** page in the MiComm portal (https://micomm.globalnorthstar.net). |
+| `MICOMM_PRIVATE_KEY` | path to `private.pem` or its PEM text | same | EC P-256 (ES256) or RSA 2048+ (RS256). Secret: load from a secret store / env, never commit. |
+| `MICOMM_CLUB_ID` | from the portal | e.g. `04888ec2-d26f-4d4b-93a8-0334f0da3de9` | The app is bound to this one club. |
+| `MICOMM_PRODUCT_ID` | e.g. MiClub `f721333c-d2ff-4276-a09e-0e8a573d562d` | same | The club's product the messages are sent for. Product ids are the same in every environment. |
+
+Use HTTPS on the live system. `/tm-api/internal/...` is not reachable from outside (404) and is
+never needed by an application.
 
 The matching public key is registered in the portal when the app is created, together with its
 scopes: `email:send`, `sms:send`, `whatsapp:send`, `email:read`, `templates:read`,
@@ -32,7 +35,7 @@ Claims:
 |---|---|
 | `iss` | client_id |
 | `sub` | client_id |
-| `aud` | the token URL, exactly (`http://localhost:8081/oauth/token`) |
+| `aud` | the token URL, exactly (live: `https://micomm.globalnorthstar.net/tm-api/oauth/token`) |
 | `iat` | now (seconds) |
 | `exp` | now + 60 s (max 5 minutes after `iat`) |
 | `jti` | a new random UUID every time (each is accepted only once) |
@@ -153,6 +156,11 @@ created on the newer schema support it (otherwise 400 – use send-bulk for emai
 - Recipients: give whatever addresses each person has (phones in E.164, e.g. `+447700900001`).
   Each channel goes to the people with an address for it; WhatsApp falls back to `phone`. Each
   person needs an address on at least one requested channel.
+- Template instead of (or as well as) content: `"templateId": "<uuid>"`, or `"moduleCode"` +
+  `"templateKey"` (e.g. `"MEMBERSHIP"` + `"WELCOME"`). Each channel then uses, in order: its own
+  content in the request (`email`, `sms`, `whatsapp`), the template's content for that channel,
+  then `title` / `body`. Templates with SMS content exist for clubs created from the template
+  update onwards; for older clubs give the content in the request.
 - `PUSH` is not available yet.
 
 Response 202:
@@ -180,9 +188,13 @@ Results usually arrive within seconds; poll with backoff (e.g. 2 s, 5 s, 15 s), 
 
 ### 3.5 Templates (optional)
 
-`GET /api/v1/emails/templates?clubId=…&productId=…` (scope `templates:read`) lists the
+`GET /api/v1/emails/templates?clubId=…&productId=…` (scope `templates:read`) lists the email
 templates usable with `templateId` / `moduleCode` + `templateKey`. Create / update / delete need
 `templates:write`.
+
+SMS (and multi-channel) templates are managed by the club in the portal's **SMS Templates**
+screen; applications use them by sending with `moduleCode` + `templateKey` (or `templateId`) as in
+3.3. Their management API (`/api/v1/templates`) is not open to applications yet.
 
 ## 4. Errors and what the app should do
 
