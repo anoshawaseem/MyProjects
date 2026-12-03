@@ -52,14 +52,24 @@ public class OAuthClientRepository {
 
     /** The client if it may get tokens now: not revoked, not expired, and its club active. */
     public Optional<ActiveClient> findActive(String clientId) {
+        return findActiveWhere("o.client_id = ?", clientId);
+    }
+
+    /** As {@link #findActive(String)}, by the client's internal id. */
+    public Optional<ActiveClient> findActiveById(UUID id) {
+        return findActiveWhere("o.id = ?", id);
+    }
+
+    private Optional<ActiveClient> findActiveWhere(String condition, Object value) {
         return jdbcTemplate.query("""
                 SELECT o.id, o.club_id, o.client_id, o.name, o.public_key_pem, o.key_algorithm, o.scopes
                 FROM oauth_clients o
                 JOIN clubs c ON c.id = o.club_id AND c.status = 'ACTIVE'
-                WHERE o.client_id = ? AND o.revoked_at IS NULL AND (o.expires_at IS NULL OR o.expires_at > now())
-                """, (rs, n) -> new ActiveClient(rs.getObject("id", UUID.class), rs.getObject("club_id", UUID.class),
-                rs.getString("client_id"), rs.getString("name"), rs.getString("public_key_pem"),
-                rs.getString("key_algorithm"), splitScopes(rs.getString("scopes"))), clientId).stream().findFirst();
+                WHERE o.revoked_at IS NULL AND (o.expires_at IS NULL OR o.expires_at > now()) AND\s""" + condition,
+                (rs, n) -> new ActiveClient(rs.getObject("id", UUID.class), rs.getObject("club_id", UUID.class),
+                        rs.getString("client_id"), rs.getString("name"), rs.getString("public_key_pem"),
+                        rs.getString("key_algorithm"), splitScopes(rs.getString("scopes"))), value)
+                .stream().findFirst();
     }
 
     /** Club of a client id, active or not (to record a refused handshake in the right audit log). */

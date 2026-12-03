@@ -25,6 +25,8 @@ public final class AuditActions {
     public static final String OAUTH_CLIENT_REVOKED = "OAUTH_CLIENT_REVOKED";
     public static final String OAUTH_TOKEN_ISSUED = "OAUTH_TOKEN_ISSUED";
     public static final String OAUTH_TOKEN_DENIED = "OAUTH_TOKEN_DENIED";
+    /** A partner application opened an embedded MiComm screen (e.g. the email send screen). */
+    public static final String EMBED_SESSION_STARTED = "EMBED_SESSION_STARTED";
 
     // Email (email-service)
     public static final String EMAIL_SEND_QUEUED = "EMAIL_SEND_QUEUED";

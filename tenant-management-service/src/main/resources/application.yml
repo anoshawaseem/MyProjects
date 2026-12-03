@@ -49,12 +49,24 @@ micomm:
     # This endpoint's public URL; applications must put it in their assertions' "aud".
     # Comma-separate several (e.g. internal and public URLs).
     token-audience: ${OAUTH_TOKEN_AUDIENCE:http://localhost:8081/oauth/token}
-    token-lifetime: 15m          # how long an issued access token works
-    max-assertion-lifetime: 5m   # longest an application's signed assertion may be valid
-    clock-skew: 30s              # tolerated clock difference with applications
+    token-lifetime: 15m # how long an issued access token works
+    max-assertion-lifetime: 5m # longest an application's signed assertion may be valid
+    clock-skew: 30s # tolerated clock difference with applications
+
+  # MiComm screens embedded in partner applications (e.g. the email send screen in PBS).
+  embed:
+    # Partner pages allowed to frame the screens, comma-separated origins. Default: PBS.
+    # Set but empty = embedding is off. Nginx must allow the same origins in frame-ancestors
+    # (DEPLOYMENT.md).
+    allowed-origins: ${EMBED_ALLOWED_ORIGINS:https://premiumbookconf.miclub.com.au}
+    # The portal's public URL; embed links point at <portal-url>/embed/...
+    # Local development overrides both in config/local.yml.
+    portal-url: ${EMBED_PORTAL_URL:https://micomm.globalnorthstar.net}
+    code-lifetime: 60s # a code must be opened within this time, once
+    session-lifetime: 30m # how long the embedded screen works after opening
 
   # Monthly partitions of tenant log tables (email_logs, email_log_recipients, sms_logs, audit_logs).
   partitioning:
-    months-ahead: 3          # partitions pre-created beyond the current month
-    retention-months: 0      # 0 = keep everything; N = drop partitions older than N months
-    cron: "0 0 2 * * *"      # daily maintenance (also runs once at startup)
+    months-ahead: 3 # partitions pre-created beyond the current month
+    retention-months: 0 # 0 = keep everything; N = drop partitions older than N months
+    cron: "0 0 2 * * *" # daily maintenance (also runs once at startup)

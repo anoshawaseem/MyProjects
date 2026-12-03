@@ -6,6 +6,10 @@ micomm:
     secret: "<base64 key, at least 32 bytes: node -e \"console.log(require('crypto').randomBytes(48).toString('base64'))\">"
   internal:
     api-key: "<random string>"
+  embed:
+    # Pages allowed to embed MiComm screens; http://localhost:5500 is scripts/embed-demo.mjs.
+    allowed-origins: "http://localhost:5500"
+    portal-url: "http://localhost:5173"
   provisioning:
     admin-username: postgres
     admin-password: "<your local postgres password>"

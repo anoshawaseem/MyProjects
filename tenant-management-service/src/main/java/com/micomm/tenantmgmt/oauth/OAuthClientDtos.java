@@ -33,7 +33,7 @@ public final class OAuthClientDtos {
     }
 
     /** What the token endpoint needs to check an assertion and issue a token. */
-    record ActiveClient(UUID id, UUID clubId, String clientId, String name, String publicKeyPem,
+    public record ActiveClient(UUID id, UUID clubId, String clientId, String name, String publicKeyPem,
             String keyAlgorithm, List<String> scopes) {
     }
 }

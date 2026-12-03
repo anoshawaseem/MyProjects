@@ -5,6 +5,7 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -41,6 +42,9 @@ public class SecurityConfig {
                 .requestMatchers("/auth/login").permitAll()
                 // Applications authenticate here with a signed assertion, not a token.
                 .requestMatchers("/oauth/token").permitAll()
+                // Embedded screens: the application's token / the single-use code are checked
+                // by EmbedService (this filter ignores applications' tokens).
+                .requestMatchers(HttpMethod.POST, "/oauth/embed-codes", "/embed/session").permitAll()
                 .requestMatchers("/internal/**").permitAll()
                 .requestMatchers("/clubs/**").authenticated()
                 .anyRequest().authenticated()

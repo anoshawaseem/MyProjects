@@ -13,6 +13,7 @@ import SendTestEmailPage from "./pages/SendTestEmailPage";
 import SendTestSmsPage from "./pages/SendTestSmsPage";
 import SmsTemplatesPage from "./pages/SmsTemplatesPage";
 import EmailTemplatesPage from "./pages/EmailTemplatesPage";
+import EmbedSendEmailPage from "./pages/EmbedSendEmailPage";
 
 export default function App() {
     return (
@@ -20,6 +21,8 @@ export default function App() {
             <BrowserRouter>
                 <Routes>
                     <Route path="/login" element={<LoginPage />} />
+                    {/* Shown inside partner applications; signs in with its own single-use code. */}
+                    <Route path="/embed/send-email" element={<EmbedSendEmailPage />} />
                     <Route
                         path="/dashboard"
                         element={
