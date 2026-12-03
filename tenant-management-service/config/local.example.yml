@@ -2,6 +2,8 @@
 # Copy to config/local.yml (git-ignored) and fill in. On servers, use environment variables
 # instead (see DEPLOYMENT.md). JWT secret and internal key must match email-service's.
 micomm:
+  oauth:
+    token-audience: "http://localhost:8081/oauth/token"
   jwt:
     secret: "<base64 key, at least 32 bytes: node -e \"console.log(require('crypto').randomBytes(48).toString('base64'))\">"
   internal:

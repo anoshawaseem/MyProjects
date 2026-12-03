@@ -47,8 +47,8 @@ micomm:
   # OAuth 2.0 for applications (client credentials + private key JWT, POST /oauth/token).
   oauth:
     # This endpoint's public URL; applications must put it in their assertions' "aud".
-    # Comma-separate several (e.g. internal and public URLs).
-    token-audience: ${OAUTH_TOKEN_AUDIENCE:http://localhost:8081/oauth/token}
+    # Comma-separate several (e.g. internal and public URLs). Local development overrides it in config/local.yml.
+    token-audience: ${OAUTH_TOKEN_AUDIENCE:https://micomm.globalnorthstar.net/tm-api/oauth/token}
     token-lifetime: 15m # how long an issued access token works
     max-assertion-lifetime: 5m # longest an application's signed assertion may be valid
     clock-skew: 30s # tolerated clock difference with applications

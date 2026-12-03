@@ -61,7 +61,7 @@ Secrets have **no defaults**: a service does not start until they are set.
 | `DB_HOST` / `DB_PORT` | optional | optional | Default `localhost` / `5432`. |
 | `CONTROL_DB_NAME` / `PLATFORM_DB_NAME` | optional | `PLATFORM_DB_NAME` | Default `micomm_control` / `micomm_platform`. |
 | `CORS_ALLOWED_ORIGINS` | recommended | recommended | The portal's origin(s), comma-separated, e.g. `https://micomm.globalnorthstar.net`. Default `http://localhost:5173`. |
-| `OAUTH_TOKEN_AUDIENCE` | recommended | — | The public token URL, e.g. `https://<domain>/tm-api/oauth/token`. Partner apps put exactly this in their assertions' `aud`. |
+| `OAUTH_TOKEN_AUDIENCE` | recommended | — | The public token URL, default `https://micomm.globalnorthstar.net/tm-api/oauth/token`. When set it replaces the default, so it must include the public URL. Partner apps put exactly this in their assertions' `aud`. |
 | `EMBED_ALLOWED_ORIGINS` | optional | — | Partner pages allowed to embed MiComm screens, comma-separated, default `https://premiumbookconf.miclub.com.au` (PBS). Set but empty = embedding off. Must match Nginx `frame-ancestors` below. |
 | `EMBED_PORTAL_URL` | optional | — | The portal's public URL; embed links point at `<url>/embed/...`. Default `https://micomm.globalnorthstar.net`. |
 | `KAFKA_BOOTSTRAP_SERVERS` | — | optional | Default `localhost:9092`. |
