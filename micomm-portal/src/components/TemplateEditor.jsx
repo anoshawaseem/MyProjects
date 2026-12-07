@@ -1,15 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { Braces, Eye, FileText, Loader2, AlertTriangle } from "lucide-react";
-
-const PLACEHOLDER = /\{\{\s*([A-Za-z][A-Za-z0-9_]*)\s*}}/g;
-
-function placeholdersIn(...texts) {
-    const names = new Set();
-    for (const text of texts) {
-        for (const match of (text ?? "").matchAll(PLACEHOLDER)) names.add(match[1]);
-    }
-    return [...names];
-}
+import { PLACEHOLDER, placeholdersIn } from "../utils/mergeFields";
 
 function escapeHtml(value) {
     return value

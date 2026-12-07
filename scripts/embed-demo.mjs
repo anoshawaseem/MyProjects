@@ -132,8 +132,12 @@ window.addEventListener("message", (event) => {
     frame.contentWindow.postMessage({
       type: "micomm:prefill",
       subject: "Your booking at the club",
-      htmlBody: "<p>Hi, see you on Saturday.</p>",
-      recipients: ["attendee1@example.com", "attendee2@example.com"],
+      htmlBody: "<p>Hi {{memberName}}, see you on {{bookingDate}} at {{clubName}}.</p>",
+      recipients: [
+        { email: "attendee1@example.com", variables: { memberName: "Jane" } },
+        { email: "attendee2@example.com", variables: { memberName: "John" } },
+      ],
+      variables: { bookingDate: "Saturday" },
     }, micommOrigin);
   }
   if (msg.type === "sent" || msg.type === "cancel" || msg.type === "expired") {

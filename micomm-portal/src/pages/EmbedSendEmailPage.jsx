@@ -8,6 +8,8 @@ import {
     startEmbedSession,
     storedSession,
 } from "../api/embedService";
+import MergeFieldsPanel from "../components/MergeFieldsPanel";
+import { buildMergePayload, emptyMergeValues, insertToken, parseRecipients } from "../utils/mergeFields";
 
 // MiComm's email send screen for partner applications (e.g. PBS), opened in an iframe at
 // /embed/send-email?code=<single-use code from POST /oauth/embed-codes>.
@@ -19,12 +21,19 @@ import {
 //   { source: "micomm", type: "expired" }                   session over; open a new code
 //   { source: "micomm", type: "cancel" }                    the user pressed Cancel
 // Messages accepted from the partner page (same origin only):
-//   { type: "micomm:prefill", fromEmail?, subject?, htmlBody?, recipients?: ["a@x.com", ...] }
+//   { type: "micomm:prefill", fromEmail?, subject?, htmlBody?,
+//     recipients?: ["a@x.com", ...] or [{ email: "a@x.com", variables: { memberName: "Jane" } }, ...],
+//     variables?: { bookingDate: "12 Dec" } }                merge values for everyone
 
 function postToParent(session, message) {
     if (session?.parentOrigin && window.parent !== window) {
         window.parent.postMessage({ source: "micomm", ...message }, session.parentOrigin);
     }
+}
+
+function isStringMap(value) {
+    return value && typeof value === "object" && !Array.isArray(value)
+        && Object.values(value).every((v) => typeof v === "string");
 }
 
 function newIdempotencyKey() {
@@ -45,6 +54,11 @@ export default function EmbedSendEmailPage() {
     const [subject, setSubject] = useState("");
     const [htmlBody, setHtmlBody] = useState("");
     const [recipientsText, setRecipientsText] = useState("");
+    const [mergeValues, setMergeValues] = useState(emptyMergeValues);
+    const [lastFocused, setLastFocused] = useState("message");
+    const subjectRef = useRef(null);
+    const bodyRef = useRef(null);
+    const emails = useMemo(() => parseRecipients(recipientsText), [recipientsText]);
 
     const [sending, setSending] = useState(false);
     const [error, setError] = useState(null);
@@ -90,9 +104,21 @@ export default function EmbedSendEmailPage() {
             if (typeof data.fromEmail === "string") setFromEmail(data.fromEmail);
             if (typeof data.subject === "string") setSubject(data.subject);
             if (typeof data.htmlBody === "string") setHtmlBody(data.htmlBody);
+            const values = emptyMergeValues();
+            if (isStringMap(data.variables)) values.all = { ...data.variables };
             if (Array.isArray(data.recipients)) {
-                setRecipientsText(data.recipients.filter((r) => typeof r === "string").join("\n"));
+                const list = [];
+                for (const r of data.recipients) {
+                    if (typeof r === "string") {
+                        list.push(r);
+                    } else if (typeof r?.email === "string") {
+                        list.push(r.email);
+                        if (isStringMap(r.variables)) values.byEmail[r.email.trim().toLowerCase()] = { ...r.variables };
+                    }
+                }
+                setRecipientsText(list.join("\n"));
             }
+            setMergeValues(values);
             idempotencyKey.current = newIdempotencyKey();
         }
         window.addEventListener("message", onMessage);
@@ -139,13 +165,40 @@ export default function EmbedSendEmailPage() {
         }
     }
 
+    function insertField(name) {
+        const isSubject = lastFocused === "subject";
+        const el = isSubject ? subjectRef.current : bodyRef.current;
+        const { text, caret } = insertToken(el, isSubject ? subject : htmlBody, name);
+        (isSubject ? setSubject : setHtmlBody)(text);
+        idempotencyKey.current = newIdempotencyKey();
+        requestAnimationFrame(() => {
+            el?.focus();
+            el?.setSelectionRange(caret, caret);
+        });
+    }
+
+    function changeMergeValues(values) {
+        setMergeValues(values);
+        idempotencyKey.current = newIdempotencyKey();
+    }
+
     async function handleSend(e) {
         e.preventDefault();
         setError(null);
         setResult(null);
-        const recipients = recipientsText.split(/[\n,;]/).map((r) => r.trim()).filter(Boolean);
-        if (recipients.length === 0) {
+        if (emails.length === 0) {
             setError("Enter at least one recipient email address");
+            return;
+        }
+        const { variables, recipients, missing } = buildMergePayload({
+            subject,
+            htmlBody,
+            emails,
+            auto: { clubName: session.clubName, productName: session.productName },
+            values: mergeValues,
+        });
+        if (missing.length > 0) {
+            setError(`Enter a value for ${missing.map((f) => `{{${f}}}`).join(", ")}`);
             return;
         }
         setSending(true);
@@ -156,6 +209,7 @@ export default function EmbedSendEmailPage() {
                 fromEmail,
                 subject,
                 htmlBody,
+                variables,
                 recipients,
             }, idempotencyKey.current);
             setResult(response);
@@ -228,13 +282,15 @@ export default function EmbedSendEmailPage() {
 
                 <div className="flex flex-col gap-1.5">
                     <label className="text-sm font-semibold text-gray-700">Subject</label>
-                    <input value={subject} onChange={edited(setSubject)} required className="input" />
+                    <input ref={subjectRef} value={subject} onChange={edited(setSubject)}
+                        onFocus={() => setLastFocused("subject")} required className="input" />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
                     <label className="text-sm font-semibold text-gray-700">Message (HTML)</label>
-                    <textarea value={htmlBody} onChange={edited(setHtmlBody)} required rows={8}
-                        placeholder="<p>Hello!</p>" className="input font-mono text-sm" />
+                    <textarea ref={bodyRef} value={htmlBody} onChange={edited(setHtmlBody)}
+                        onFocus={() => setLastFocused("message")} required rows={8}
+                        placeholder="<p>Hello {{memberName}}!</p>" className="input font-mono text-sm" />
                 </div>
 
                 <div className="flex flex-col gap-1.5">
@@ -242,6 +298,17 @@ export default function EmbedSendEmailPage() {
                     <textarea value={recipientsText} onChange={edited(setRecipientsText)} required rows={4}
                         placeholder={"jane@example.com\njohn@example.com"} className="input font-mono text-sm" />
                 </div>
+
+                <MergeFieldsPanel
+                    subject={subject}
+                    htmlBody={htmlBody}
+                    emails={emails}
+                    auto={{ clubName: session.clubName, productName: session.productName }}
+                    values={mergeValues}
+                    onChange={changeMergeValues}
+                    onInsert={insertField}
+                    target={lastFocused}
+                />
 
                 <div className="flex items-center gap-3">
                     <button type="submit" disabled={sending} className="btn-primary">

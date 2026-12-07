@@ -80,8 +80,10 @@ window.addEventListener("message", (event) => {
       frame.contentWindow.postMessage({
         type: "micomm:prefill",
         subject: "Your booking",
-        htmlBody: "<p>Hi …</p>",
-        recipients: JSON.parse(frame.dataset.prefill || "[]"),   // ["a@x.com", ...]
+        htmlBody: "<p>Hi {{memberName}}, see you on {{bookingDate}} at {{clubName}}.</p>",
+        // ["a@x.com", ...] or [{ email: "a@x.com", variables: { memberName: "Jane" } }, ...]
+        recipients: JSON.parse(frame.dataset.prefill || "[]"),
+        variables: { bookingDate: "Saturday 12 December" },     // the same for every recipient
         // fromEmail: "bookings@club.com"
       }, MICOMM);
       break;
@@ -105,7 +107,15 @@ Messages from MiComm (`event.data`, always with `source: "micomm"`):
 | `expired` | | the 30-minute session ended |
 
 Message to MiComm: `micomm:prefill` with any of `fromEmail`, `subject`, `htmlBody`,
-`recipients` (array of email strings). The user can still change everything before sending.
+`recipients` and `variables`. The user can still change everything before sending.
+
+- `recipients`: email strings, or objects `{ email, variables }` with that person's own merge values.
+- `variables`: merge values for everyone, e.g. `{ "bookingDate": "Saturday 12 December" }`.
+
+Merge fields are `{{name}}` placeholders in the subject and message. MiComm fills `{{clubName}}` and
+`{{productName}}` itself; every other field needs a value, either for everyone or per recipient
+(a person's own value wins). The screen has buttons to insert fields and inputs for their values,
+and refuses to send while a field has no value.
 
 The send result (delivered / failed per recipient) can be read with the API using
 `requestId` (integration brief, section 3.4; needs `email:read`).

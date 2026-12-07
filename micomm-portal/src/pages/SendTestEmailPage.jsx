@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import * as clubService from "../api/organizationService";
 import { listAllProducts } from "../api/productService";
 import { sendBulkEmail } from "../api/emailService";
 import { listGlobalTemplates, listTemplates } from "../api/emailTemplateService";
 import { ArrowLeft, Send, Loader2, CheckCircle2, AlertTriangle, FileText, Home } from "lucide-react";
+import MergeFieldsPanel from "../components/MergeFieldsPanel";
+import { buildMergePayload, emptyMergeValues, insertToken, parseRecipients } from "../utils/mergeFields";
 
 export default function SendTestEmailPage() {
     const { clubId, productId } = useParams();
@@ -22,6 +24,12 @@ export default function SendTestEmailPage() {
     const [subject, setSubject] = useState("");
     const [htmlBody, setHtmlBody] = useState("");
     const [recipientsText, setRecipientsText] = useState("");
+    const [mergeValues, setMergeValues] = useState(emptyMergeValues);
+    const [lastFocused, setLastFocused] = useState("body");
+    const subjectRef = useRef(null);
+    const bodyRef = useRef(null);
+    const emails = useMemo(() => parseRecipients(recipientsText), [recipientsText]);
+    const auto = { clubName: club?.name, productName: product?.name };
 
     useEffect(() => {
         load();
@@ -57,23 +65,35 @@ export default function SendTestEmailPage() {
         }
     }
 
+    function insertField(name) {
+        const isSubject = lastFocused === "subject";
+        const el = isSubject ? subjectRef.current : bodyRef.current;
+        const { text, caret } = insertToken(el, isSubject ? subject : htmlBody, name);
+        (isSubject ? setSubject : setHtmlBody)(text);
+        requestAnimationFrame(() => {
+            el?.focus();
+            el?.setSelectionRange(caret, caret);
+        });
+    }
+
     async function handleSend(e) {
         e.preventDefault();
-        setSending(true);
         setError(null);
         setResult(null);
 
-        const recipients = recipientsText
-            .split(/[\n,]/)
-            .map((r) => r.trim())
-            .filter(Boolean);
-
-        if (recipients.length === 0) {
+        if (emails.length === 0) {
             setError("Enter at least one recipient email address");
-            setSending(false);
+            return;
+        }
+        const { variables, recipients, missing } = buildMergePayload({
+            subject, htmlBody, emails, auto, values: mergeValues,
+        });
+        if (missing.length > 0) {
+            setError(`Enter a value for ${missing.map((f) => `{{${f}}}`).join(", ")}`);
             return;
         }
 
+        setSending(true);
         try {
             const response = await sendBulkEmail({
                 clubId,
@@ -81,6 +101,7 @@ export default function SendTestEmailPage() {
                 fromEmail,
                 subject,
                 htmlBody,
+                variables,
                 recipients,
             });
             setResult(response);
@@ -157,8 +178,10 @@ export default function SendTestEmailPage() {
                             <div className="flex flex-col gap-1.5">
                                 <label className="text-sm font-semibold text-gray-700">Subject</label>
                                 <input
+                                    ref={subjectRef}
                                     value={subject}
                                     onChange={(e) => setSubject(e.target.value)}
+                                    onFocus={() => setLastFocused("subject")}
                                     required
                                     placeholder="Test email subject"
                                     className="input"
@@ -168,11 +191,13 @@ export default function SendTestEmailPage() {
                             <div className="flex flex-col gap-1.5">
                                 <label className="text-sm font-semibold text-gray-700">Body (HTML)</label>
                                 <textarea
+                                    ref={bodyRef}
                                     value={htmlBody}
                                     onChange={(e) => setHtmlBody(e.target.value)}
+                                    onFocus={() => setLastFocused("body")}
                                     required
                                     rows={6}
-                                    placeholder="<p>Hello from MiComm!</p>"
+                                    placeholder="<p>Hello {{memberName}}, greetings from {{clubName}}!</p>"
                                     className="input font-mono text-sm"
                                 />
                             </div>
@@ -190,6 +215,17 @@ export default function SendTestEmailPage() {
                                     className="input font-mono text-sm"
                                 />
                             </div>
+
+                            <MergeFieldsPanel
+                                subject={subject}
+                                htmlBody={htmlBody}
+                                emails={emails}
+                                auto={auto}
+                                values={mergeValues}
+                                onChange={setMergeValues}
+                                onInsert={insertField}
+                                target={lastFocused}
+                            />
 
                             <button type="submit" disabled={sending} className="btn-primary self-start">
                                 {sending && <Loader2 className="w-4 h-4 animate-spin" />}
