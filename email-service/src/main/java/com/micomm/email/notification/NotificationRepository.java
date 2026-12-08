@@ -242,7 +242,9 @@ public class NotificationRepository {
                 + " ON d.id = r.delivery_id AND d.notification_created_at = r.notification_created_at"
                 + " WHERE d.notification_id = ? AND r.notification_created_at = ? AND d.product_id = ?");
         if (failedOnly) {
-            sql.append(" AND r.status = 'FAILED'");
+            // Layouts "7" to "9": bounces and drops reported by the provider are failures too.
+            sql.append(tenant.hasProviderEvents() ? " AND r.status IN ('FAILED', 'BOUNCED', 'DROPPED')"
+                    : " AND r.status = 'FAILED'");
         }
         if (afterId != null) {
             sql.append(" AND r.id > ?");

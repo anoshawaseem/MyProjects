@@ -13,6 +13,7 @@ import {
     clearModuleProvider,
 } from "../api/providerService";
 import { getClubModules } from "../api/moduleService";
+import SendGridEventsSetup from "../components/SendGridEventsSetup";
 import { ArrowLeft, Plug, Plus, Loader2, CheckCircle2, AlertTriangle, Mail, MessageSquare, MessageCircle, Send, FileText, Home, Blocks } from "lucide-react";
 
 const EMPTY_CONFIG = {
@@ -196,6 +197,12 @@ export default function ClubProductProvidersPage() {
     function accountsForChannel(channel) {
         const typeIds = providerTypes.filter((t) => t.channel === channel).map((t) => t.id);
         return accounts.filter((a) => typeIds.includes(a.providerTypeId) && a.status === "ACTIVE");
+    }
+
+    /** SendGrid accounts: active ones, and disabled ones that still have events to receive. */
+    function sendGridAccounts() {
+        const typeIds = providerTypes.filter((t) => t.code === "SENDGRID").map((t) => t.id);
+        return accounts.filter((a) => typeIds.includes(a.providerTypeId));
     }
 
     const code = selectedTypeCode();
@@ -506,6 +513,12 @@ export default function ClubProductProvidersPage() {
                                 </div>
                             )}
                         </section>
+
+                        <SendGridEventsSetup
+                            clubId={clubId}
+                            accounts={sendGridAccounts()}
+                            onUpdated={(updated) => setAccounts((prev) => prev.map((a) => (a.id === updated.id ? updated : a)))}
+                        />
 
                         {message && (
                             <div className="flex items-center gap-2 px-4 py-3 bg-emerald-50 text-emerald-600 rounded-xl text-sm mt-4">

@@ -2,6 +2,7 @@ package com.micomm.email.client;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import com.micomm.email.client.dto.ProviderAccountInfoDto;
 import com.micomm.email.client.dto.ResolvedProviderDto;
 import com.micomm.email.client.dto.TenantDatabaseDto;
 import com.micomm.email.client.dto.VerifiedApiKeyDto;
@@ -36,6 +37,8 @@ public class TenantManagementClient {
     private final Cache<String, Optional<VerifiedApiKeyDto>> apiKeyCache;
     // Short-lived, so a flood of wrong keys does not turn into a flood of verify calls.
     private final Cache<String, Boolean> unknownApiKeyCache;
+    // Provider accounts for webhooks; unknown ids are cached too (briefly), as anyone can post.
+    private final Cache<UUID, Optional<ProviderAccountInfoDto>> providerAccountCache;
 
     private record TenantKey(UUID clubId, UUID productId) {
     }
@@ -65,6 +68,10 @@ public class TenantManagementClient {
                 .build();
         this.unknownApiKeyCache = Caffeine.newBuilder()
                 .expireAfterWrite(Duration.ofSeconds(30))
+                .maximumSize(MAX_CACHED_ENTRIES)
+                .build();
+        this.providerAccountCache = Caffeine.newBuilder()
+                .expireAfterWrite(apiKeyCacheTtl)
                 .maximumSize(MAX_CACHED_ENTRIES)
                 .build();
     }
@@ -134,6 +141,34 @@ public class TenantManagementClient {
     public ResolvedProviderDto resolveProvider(UUID clubId, UUID productId, String channel, String moduleCode) {
         return providerCache.get(new ProviderKey(clubId, productId, channel, moduleCode),
                 key -> fetchProvider(key.clubId(), key.productId(), key.channel(), key.moduleCode()));
+    }
+
+    /**
+     * A provider account (no secret), or empty if there is none with this id. Cached like the
+     * rest; {@link #evictProviderAccount} drops it, e.g. when a webhook signature does not match
+     * a key that may have just been replaced.
+     */
+    public Optional<ProviderAccountInfoDto> providerAccount(UUID providerAccountId) {
+        Optional<ProviderAccountInfoDto> cached = providerAccountCache.getIfPresent(providerAccountId);
+        if (cached != null) {
+            return cached;
+        }
+        ApiResponse<ProviderAccountInfoDto> response = restClient.get()
+                .uri("/internal/provider-accounts/{id}", providerAccountId)
+                .header("X-Internal-Api-Key", internalApiKey)
+                .retrieve()
+                .body(new ParameterizedTypeReference<ApiResponse<ProviderAccountInfoDto>>() {});
+        if (response == null || !response.success()) {
+            throw new TenantResolutionException(
+                    response != null ? response.errorMessage() : "Empty response reading provider account");
+        }
+        Optional<ProviderAccountInfoDto> account = Optional.ofNullable(response.data());
+        providerAccountCache.put(providerAccountId, account);
+        return account;
+    }
+
+    public void evictProviderAccount(UUID providerAccountId) {
+        providerAccountCache.invalidate(providerAccountId);
     }
 
     /** Drops cached entries for a club/product, e.g. after a failure caused by a stale schema. */

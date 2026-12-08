@@ -6,6 +6,7 @@ import { sendBulkEmail } from "../api/emailService";
 import { listGlobalTemplates, listTemplates } from "../api/emailTemplateService";
 import { ArrowLeft, Send, Loader2, CheckCircle2, AlertTriangle, FileText, Home } from "lucide-react";
 import MergeFieldsPanel from "../components/MergeFieldsPanel";
+import DeliveryStatusPanel from "../components/DeliveryStatusPanel";
 import { buildMergePayload, emptyMergeValues, insertToken, parseRecipients } from "../utils/mergeFields";
 
 export default function SendTestEmailPage() {
@@ -243,6 +244,9 @@ export default function SendTestEmailPage() {
                             <div className="flex items-center gap-2 px-4 py-3 bg-red-50 text-red-600 rounded-xl text-sm mt-4">
                                 <AlertTriangle className="w-4 h-4" /> {error}
                             </div>
+                        )}
+                        {result && (
+                            <DeliveryStatusPanel clubId={clubId} productId={productId} notificationId={result.requestId} />
                         )}
                     </section>
                 )}

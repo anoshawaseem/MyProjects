@@ -98,8 +98,9 @@ public class ChannelSendWorker {
             List<RecipientResult> pending = new ArrayList<>(EmailMessageWriter.RECIPIENT_BATCH_SIZE);
             for (int i = 0; i < chunkSize; i++) {
                 TextMessageResult result = resultOf(sends.get(i));
-                pending.add(new RecipientResult(message.recipients().get(i), result.success(),
-                        result.success() ? null : result.errorCode() + ": " + result.errorMessage(), Instant.now()));
+                pending.add(new RecipientResult(null, message.recipients().get(i), result.success(),
+                        result.success() ? null : result.errorCode() + ": " + result.errorMessage(), Instant.now(),
+                        result.providerMessageId()));
                 if (result.success()) {
                     successCount++;
                 } else {

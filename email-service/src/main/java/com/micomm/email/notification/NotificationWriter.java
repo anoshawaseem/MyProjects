@@ -176,11 +176,11 @@ public class NotificationWriter {
                 }
                 jdbcTemplate.batchUpdate("INSERT INTO " + table(schemaName, "notification_recipients")
                         + " (id, delivery_id, notification_created_at, " + (recipientsHaveProduct ? "product_id, " : "")
-                        + "address, status, error_message, sent_at)"
-                        + " VALUES (?, ?, ?, " + (recipientsHaveProduct ? "?, " : "") + "?, ?, ?, ?)",
+                        + "address, status, provider_message_id, error_message, sent_at)"
+                        + " VALUES (?, ?, ?, " + (recipientsHaveProduct ? "?, " : "") + "?, ?, ?, ?, ?)",
                         results, EmailMessageWriter.RECIPIENT_BATCH_SIZE, (ps, r) -> {
                             int i = 1;
-                            ps.setObject(i++, UUID.randomUUID());
+                            ps.setObject(i++, r.rowId());
                             ps.setObject(i++, deliveryId);
                             ps.setObject(i++, createdAt);
                             if (recipientsHaveProduct) {
@@ -188,6 +188,7 @@ public class NotificationWriter {
                             }
                             ps.setString(i++, r.recipient());
                             ps.setString(i++, r.success() ? "SENT" : "FAILED");
+                            ps.setString(i++, r.success() ? r.providerMessageId() : null);
                             ps.setString(i++, r.errorMessage());
                             ps.setTimestamp(i, r.success() && r.sentAt() != null ? Timestamp.from(r.sentAt()) : null);
                         });
@@ -202,21 +203,28 @@ public class NotificationWriter {
                 // The send's own status sums up its deliveries. Each chunk recomputes it after its own
                 // update, so the last one to finish sees every delivery's final counts. A channel
                 // whose delivery is not written yet keeps the send SENDING.
-                jdbcTemplate.update("""
-                        UPDATE %1$s AS n SET status = agg.status, sent_at = agg.sent_at
-                        FROM (SELECT CASE
-                                     WHEN count(*) < ? OR bool_or(status IN ('PENDING', 'SENDING')) THEN 'SENDING'
-                                     WHEN bool_and(status = 'SENT') THEN 'SENT'
-                                     WHEN bool_and(status = 'FAILED') THEN 'FAILED'
-                                     ELSE 'PARTIAL' END AS status,
-                                     max(sent_at) AS sent_at
-                              FROM %2$s WHERE notification_id = ? AND notification_created_at = ?) AS agg
-                        WHERE n.id = ? AND n.created_at = ?
-                        """.formatted(table(schemaName, "notifications"), table(schemaName, "notification_deliveries")),
+                jdbcTemplate.update(NOTIFICATION_STATUS_SQL.formatted(table(schemaName, "notifications"),
+                        table(schemaName, "notification_deliveries"), ""),
                         Math.max(channelCount, 1), id, createdAt, id, createdAt);
             }
         };
     }
+
+    /**
+     * Layouts "5" to "9": sets a notification's status from its deliveries'. Parameters: the number
+     * of deliveries to expect, then (notification id, created_at) twice. %3$s may add a condition on n.
+     */
+    public static final String NOTIFICATION_STATUS_SQL = """
+            UPDATE %1$s AS n SET status = agg.status, sent_at = agg.sent_at
+            FROM (SELECT CASE
+                         WHEN count(*) < ? OR bool_or(status IN ('PENDING', 'SENDING')) THEN 'SENDING'
+                         WHEN bool_and(status = 'SENT') THEN 'SENT'
+                         WHEN bool_and(status = 'FAILED') THEN 'FAILED'
+                         ELSE 'PARTIAL' END AS status,
+                         max(sent_at) AS sent_at
+                  FROM %2$s WHERE notification_id = ? AND notification_created_at = ?) AS agg
+            WHERE n.id = ? AND n.created_at = ?%3$s
+            """;
 
     /** Same send + channel → same delivery id, whichever chunk asks first. */
     static UUID deliveryId(UUID notificationId, String channel) {
@@ -258,13 +266,13 @@ public class NotificationWriter {
         jdbcTemplate.batchUpdate(
                 "INSERT INTO " + table(schemaName, "notification_recipients")
                         + " (id, notification_id, notification_created_at, " + scopeColumns
-                        + "channel, address, status, error_message, sent_at, created_at)"
-                        + " VALUES (?, ?, ?, " + scopeValues + "?, ?, ?, ?, ?, now())",
+                        + "channel, address, status, provider_message_id, error_message, sent_at, created_at)"
+                        + " VALUES (?, ?, ?, " + scopeValues + "?, ?, ?, ?, ?, ?, now())",
                 results,
                 EmailMessageWriter.RECIPIENT_BATCH_SIZE,
                 (ps, r) -> {
                     int i = 1;
-                    ps.setObject(i++, UUID.randomUUID());
+                    ps.setObject(i++, r.rowId());
                     ps.setObject(i++, ref.id());
                     ps.setObject(i++, ref.createdAt());
                     if (columns.clubId()) {
@@ -276,6 +284,7 @@ public class NotificationWriter {
                     ps.setString(i++, ref.channel());
                     ps.setString(i++, r.recipient());
                     ps.setString(i++, r.success() ? "SENT" : "FAILED");
+                    ps.setString(i++, r.success() ? r.providerMessageId() : null);
                     ps.setString(i++, r.errorMessage());
                     ps.setTimestamp(i, r.success() && r.sentAt() != null ? Timestamp.from(r.sentAt()) : null);
                 });

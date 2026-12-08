@@ -62,7 +62,7 @@ Secrets have **no defaults**: a service does not start until they are set.
 | `CONTROL_DB_NAME` / `PLATFORM_DB_NAME` | optional | `PLATFORM_DB_NAME` | Default `micomm_control` / `micomm_platform`. |
 | `CORS_ALLOWED_ORIGINS` | recommended | recommended | The portal's origin(s), comma-separated, e.g. `https://micomm.globalnorthstar.net`. Default `http://localhost:5173`. |
 | `OAUTH_TOKEN_AUDIENCE` | recommended | — | The public token URL, default `https://micomm.globalnorthstar.net/tm-api/oauth/token`. When set it replaces the default, so it must include the public URL. Partner apps put exactly this in their assertions' `aud`. |
-| `EMBED_ALLOWED_ORIGINS` | optional | — | Partner pages allowed to embed MiComm screens, comma-separated, default `https://premiumbookconf.miclub.com.au` (PBS). Set but empty = embedding off. Must match Nginx `frame-ancestors` below. |
+| `EMBED_ALLOWED_ORIGINS` | optional | — | Partner pages allowed to embed MiComm screens (for every app), comma-separated. Default `https://premiumbookconf.miclub.com.au` (PBS) plus `http://localhost:5174` and `http://127.0.0.1:5174`, the latter two only while partners test locally against the live MiComm. Set but empty = embedding off. When set, it replaces the default. Must match Nginx `frame-ancestors` below. |
 | `EMBED_PORTAL_URL` | optional | — | The portal's public URL; embed links point at `<url>/embed/...`. Default `https://micomm.globalnorthstar.net`. |
 | `KAFKA_BOOTSTRAP_SERVERS` | — | optional | Default `localhost:9092`. |
 | `TENANT_MGMT_BASE_URL` | — | optional | How email-service reaches tenant-management, default `http://localhost:8081`. Use the internal address, not the public one. |
@@ -96,10 +96,12 @@ location /api/    { proxy_pass http://127.0.0.1:8082/api/; }
 
 # Embedded screens (e.g. the email send screen inside PBS): only the listed partner pages may
 # frame them. Keep the list equal to EMBED_ALLOWED_ORIGINS. `try_files /index.html` (not
-# `$uri /index.html`) keeps the request in this block, so the header is sent.
+# `$uri /index.html`) keeps the request in this block, so the header is sent. The two local
+# origins are for partners testing from their machines; remove them (here and in the setting)
+# when that testing ends.
 location /embed/ {
     root /srv/micomm-portal;
-    add_header Content-Security-Policy "frame-ancestors https://premiumbookconf.miclub.com.au" always;
+    add_header Content-Security-Policy "frame-ancestors https://premiumbookconf.miclub.com.au http://localhost:5174 http://127.0.0.1:5174" always;
     add_header Referrer-Policy "no-referrer" always;
     try_files /index.html =404;
 }
@@ -111,6 +113,12 @@ location / {
     try_files $uri /index.html;
 }
 ```
+
+SendGrid delivery events arrive at `https://<domain>/api/v1/webhooks/sendgrid/<provider account id>`
+(through the `/api/` location above, no login). Each club sets this URL in its SendGrid account
+(Settings > Mail Settings > Event Webhook, with Signature Verification on) and pastes SendGrid's
+verification key on the portal's Provider Setup page; posts without a valid signature are refused.
+Events are stored for clubs on schema layouts "7" to "9".
 
 With `CORS_ALLOWED_ORIGINS` set to the portal's origin, the proxy no longer needs to remove the
 browser's `Origin` header. Partner applications call `/tm-api/oauth/embed-codes` from their

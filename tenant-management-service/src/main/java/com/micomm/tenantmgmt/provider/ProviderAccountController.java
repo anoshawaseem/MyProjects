@@ -5,6 +5,8 @@ import com.micomm.common.audit.AuditEvent;
 import com.micomm.common.dto.ApiResponse;
 import com.micomm.common.security.MicommAuthenticatedUser;
 import com.micomm.tenantmgmt.audit.ClubAuditLog;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -65,5 +67,34 @@ public class ProviderAccountController {
         return ApiResponse.ok(null);
     }
 
+    /**
+     * Sets the key that verifies this SendGrid account's delivery events (Event Webhook with
+     * signature verification on); a blank key removes it. The webhook URL to give SendGrid is
+     * https://<domain>/api/v1/webhooks/sendgrid/{id}.
+     */
+    @PutMapping("/{id}/event-webhook")
+    public ApiResponse<ProviderAccount> setEventWebhook(
+            @AuthenticationPrincipal MicommAuthenticatedUser currentUser,
+            @PathVariable UUID clubId,
+            @PathVariable UUID id,
+            @RequestBody EventWebhookRequest request) {
+
+        if (currentUser.isTenantAdmin() && !clubId.equals(currentUser.clubId())) {
+            throw new SecurityException("Access denied");
+        }
+        String key = request != null ? request.verificationKey() : null;
+        ProviderAccount account = providerAccountService.setEventWebhookKey(clubId, id, key);
+        clubAuditLog.record(AuditEvent.of(clubId, null, AuditActions.PROVIDER_EVENT_WEBHOOK_UPDATED,
+                "PROVIDER_ACCOUNT", id).with("keySet", key != null && !key.isBlank()));
+        return ApiResponse.ok(account);
+    }
+
+    @ExceptionHandler(EventWebhookKeys.InvalidEventWebhookKeyException.class)
+    public ResponseEntity<ApiResponse<Void>> invalidKey(EventWebhookKeys.InvalidEventWebhookKeyException ex) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ApiResponse.error(ex.getMessage()));
+    }
+
     public record CreateProviderAccountRequest(UUID providerTypeId, String name, String secretReference, String configJson) {}
+
+    public record EventWebhookRequest(String verificationKey) {}
 }

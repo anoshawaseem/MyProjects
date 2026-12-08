@@ -17,6 +17,29 @@ export async function createProviderAccount(clubId, providerTypeId, name, secret
     return res.data.data;
 }
 
+/**
+ * Sets the key that verifies a SendGrid account's delivery events (Event Webhook); "" removes it.
+ * Returns the updated account.
+ */
+export async function setEventWebhookKey(clubId, id, verificationKey) {
+    const res = await apiClient.put(`/clubs/${clubId}/provider-accounts/${id}/event-webhook`, { verificationKey });
+    return res.data.data;
+}
+
+/** The URL to paste into SendGrid's Event Webhook for this account. */
+export function eventWebhookUrl(providerAccountId) {
+    return `${import.meta.env.VITE_EMAIL_API_BASE_URL}/webhooks/sendgrid/${providerAccountId}`;
+}
+
+/** True once the account's event webhook verification key is set. */
+export function hasEventWebhookKey(account) {
+    try {
+        return Boolean(JSON.parse(account.configJson ?? "{}")?.eventWebhookVerificationKey);
+    } catch {
+        return false;
+    }
+}
+
 export async function deleteProviderAccount(clubId, id) {
     await apiClient.delete(`/clubs/${clubId}/provider-accounts/${id}`);
 }

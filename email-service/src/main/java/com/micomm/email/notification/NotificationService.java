@@ -11,6 +11,8 @@ import org.springframework.stereotype.Service;
 import com.micomm.common.security.ClubAccessGuard;
 import com.micomm.email.client.TenantManagementClient;
 import com.micomm.email.client.dto.TenantDatabaseDto;
+import com.micomm.email.events.DeliveryEventRepository;
+import com.micomm.email.events.DeliveryEventRepository.EventDto;
 import com.micomm.email.log.EmailLogDtos.EmailLogDetailDto;
 import com.micomm.email.log.EmailLogDtos.EmailLogRecipientDto;
 import com.micomm.email.log.EmailLogDtos.EmailLogSummaryDto;
@@ -45,10 +47,13 @@ public class NotificationService {
     private final EmailLogRepository legacyEmailRepository;
     private final TenantManagementClient tenantManagementClient;
     private final ClubAccessGuard clubAccessGuard;
+    private final DeliveryEventRepository eventRepository;
 
     public NotificationService(NotificationRepository repository, EmailLogRepository legacyEmailRepository,
-            TenantManagementClient tenantManagementClient, ClubAccessGuard clubAccessGuard) {
+            TenantManagementClient tenantManagementClient, ClubAccessGuard clubAccessGuard,
+            DeliveryEventRepository eventRepository) {
         this.repository = repository;
+        this.eventRepository = eventRepository;
         this.legacyEmailRepository = legacyEmailRepository;
         this.tenantManagementClient = tenantManagementClient;
         this.clubAccessGuard = clubAccessGuard;
@@ -133,6 +138,26 @@ public class NotificationService {
 
         Page<NotificationRecipientDto> page = KeysetPaging.page(rows, pageSize);
         return new PageDto<>(page.items(), KeysetPaging.idCursor(page, NotificationRecipientDto::id));
+    }
+
+    /**
+     * One recipient's delivery events from the provider (accepted, delivered, bounced, opened...),
+     * oldest first. Empty for clubs whose schema keeps no events (layouts before "7").
+     */
+    public List<EventDto> recipientEvents(UUID clubId, UUID productId, UUID id, UUID recipientId) {
+        TenantDatabaseDto tenant = resolve(clubId, productId);
+        if (!tenant.usesNotificationsLayout()) {
+            return List.of();
+        }
+        OffsetDateTime createdAt = repository.findCreatedAt(tenant, clubId, productId, id, null)
+                .orElseThrow(() -> new NotificationNotFoundException(id));
+        if (!tenant.hasProviderEvents()) {
+            return List.of();
+        }
+        if (!eventRepository.recipientExists(tenant.schemaName(), productId, id, createdAt, recipientId)) {
+            throw new NotificationNotFoundException(id);
+        }
+        return eventRepository.findEvents(tenant.schemaName(), recipientId, createdAt);
     }
 
     static String normalizeChannel(String channel) {

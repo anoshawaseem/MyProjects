@@ -55,10 +55,12 @@ micomm:
 
   # MiComm screens embedded in partner applications (e.g. the email send screen in PBS).
   embed:
-    # Partner pages allowed to frame the screens, comma-separated origins. Default: PBS.
+    # Partner pages allowed to frame the screens, comma-separated origins. Default: PBS, plus
+    # localhost:5174 / 127.0.0.1:5174 while partners test the embedded screen from their machines
+    # against the live MiComm (remove those two when that testing ends). Applies to every app.
     # Set but empty = embedding is off. Nginx must allow the same origins in frame-ancestors
     # (DEPLOYMENT.md).
-    allowed-origins: ${EMBED_ALLOWED_ORIGINS:https://premiumbookconf.miclub.com.au}
+    allowed-origins: ${EMBED_ALLOWED_ORIGINS:https://premiumbookconf.miclub.com.au,http://localhost:5174,http://127.0.0.1:5174}
     # The portal's public URL; embed links point at <portal-url>/embed/...
     # Local development overrides both in config/local.yml.
     portal-url: ${EMBED_PORTAL_URL:https://micomm.globalnorthstar.net}

@@ -1,6 +1,7 @@
 package com.micomm.email.notification;
 
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.format.annotation.DateTimeFormat;
@@ -11,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.micomm.common.dto.ApiResponse;
+import com.micomm.email.events.DeliveryEventRepository.EventDto;
 import com.micomm.email.notification.NotificationDtos.NotificationDetailDto;
 import com.micomm.email.notification.NotificationDtos.NotificationRecipientDto;
 import com.micomm.email.notification.NotificationDtos.NotificationSummaryDto;
@@ -63,5 +65,15 @@ public class NotificationController {
             @RequestParam(required = false) String cursor,
             @RequestParam(required = false) Integer limit) {
         return ApiResponse.ok(service.recipients(clubId, productId, id, failedOnly, cursor, limit));
+    }
+
+    /** One recipient's delivery events from the provider, oldest first. */
+    @GetMapping("/{id}/recipients/{recipientId}/events")
+    public ApiResponse<List<EventDto>> recipientEvents(
+            @RequestParam UUID clubId,
+            @RequestParam UUID productId,
+            @PathVariable UUID id,
+            @PathVariable UUID recipientId) {
+        return ApiResponse.ok(service.recipientEvents(clubId, productId, id, recipientId));
     }
 }

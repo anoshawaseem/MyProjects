@@ -16,6 +16,8 @@ public final class AuditActions {
     public static final String MODULES_UPDATED = "MODULES_UPDATED";
     public static final String PROVIDER_ACCOUNT_CREATED = "PROVIDER_ACCOUNT_CREATED";
     public static final String PROVIDER_ACCOUNT_DISABLED = "PROVIDER_ACCOUNT_DISABLED";
+    /** The key that verifies a SendGrid account's delivery events was set or removed. */
+    public static final String PROVIDER_EVENT_WEBHOOK_UPDATED = "PROVIDER_EVENT_WEBHOOK_UPDATED";
     public static final String PRODUCT_PROVIDER_ASSIGNED = "PRODUCT_PROVIDER_ASSIGNED";
     public static final String MODULE_PROVIDER_ASSIGNED = "MODULE_PROVIDER_ASSIGNED";
     public static final String MODULE_PROVIDER_CLEARED = "MODULE_PROVIDER_CLEARED";

@@ -45,7 +45,22 @@ public class EmailMessageWriter {
         this.jdbcTemplate = platformJdbcTemplate;
     }
 
-    public record RecipientResult(String recipient, boolean success, String errorMessage, Instant sentAt) {
+    /**
+     * One recipient's send result. id is the recipient row's id, chosen before sending so the
+     * provider can echo it back in delivery events (null: the writer picks one).
+     * providerMessageId is the provider's id for the message (SendGrid X-Message-Id, Twilio SID).
+     */
+    public record RecipientResult(UUID id, String recipient, boolean success, String errorMessage, Instant sentAt,
+            String providerMessageId) {
+
+        public RecipientResult(String recipient, boolean success, String errorMessage, Instant sentAt) {
+            this(null, recipient, success, errorMessage, sentAt, null);
+        }
+
+        /** The row id to insert. */
+        public UUID rowId() {
+            return id != null ? id : UUID.randomUUID();
+        }
     }
 
     /**
@@ -114,7 +129,7 @@ public class EmailMessageWriter {
                 results,
                 RECIPIENT_BATCH_SIZE,
                 (ps, r) -> {
-                    ps.setObject(1, UUID.randomUUID());
+                    ps.setObject(1, r.rowId());
                     ps.setObject(2, log.id());
                     ps.setObject(3, log.createdAt());
                     ps.setString(4, r.recipient());

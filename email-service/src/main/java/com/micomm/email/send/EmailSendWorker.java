@@ -25,6 +25,7 @@ import org.springframework.stereotype.Component;
 import com.micomm.email.client.TenantManagementClient;
 import com.micomm.email.client.dto.ResolvedProviderDto;
 import com.micomm.email.client.dto.TenantDatabaseDto;
+import com.micomm.email.events.DeliveryTracking;
 import com.micomm.email.kafka.EmailResultMessage;
 import com.micomm.email.kafka.EmailSendMessage;
 import com.micomm.email.notification.NotificationWriter;
@@ -114,15 +115,22 @@ public class EmailSendWorker {
                     : writer.startEmailLog(schemaName, message.requestId(), createdAt, message.productId(),
                             message.subject(), message.htmlBody(), message.sendRecipientCount());
 
-            sends = submitSends(message, emailProvider, provider);
+            // Recipient row ids are chosen up front: layouts "7" to "9" tag each email with its row,
+            // so the provider's delivery events find it (see DeliveryEventService).
+            List<UUID> recipientIds = new ArrayList<>(chunkSize);
+            for (int i = 0; i < chunkSize; i++) {
+                recipientIds.add(UUID.randomUUID());
+            }
+            boolean tracked = tenantDb.hasProviderEvents();
+            sends = submitSends(message, emailProvider, provider, tracked ? recipientIds : null, createdAt);
 
             List<RecipientResult> pending = new ArrayList<>(EmailMessageWriter.RECIPIENT_BATCH_SIZE);
             for (int i = 0; i < chunkSize; i++) {
                 String recipientEmail = message.recipients().get(i);
                 EmailSendResult result = resultOf(sends.get(i));
 
-                pending.add(new RecipientResult(recipientEmail, result.success(), result.errorMessage(),
-                        Instant.now()));
+                pending.add(new RecipientResult(recipientIds.get(i), recipientEmail, result.success(),
+                        result.errorMessage(), Instant.now(), result.providerMessageId()));
                 if (result.success()) {
                     successCount++;
                 } else {
@@ -185,17 +193,22 @@ public class EmailSendWorker {
                 providerAccountId, message.notificationRecipients(), message.sendChannelCount());
     }
 
-    /** Starts every send of the chunk; at most {@code sendParallelism} run at once. */
+    /**
+     * Starts every send of the chunk; at most {@code sendParallelism} run at once. recipientIds:
+     * the recipients' row ids to tag each email with, or null to send untagged.
+     */
     private List<Future<EmailSendResult>> submitSends(EmailSendMessage message, EmailProvider emailProvider,
-            ResolvedProviderDto provider) {
+            ResolvedProviderDto provider, List<UUID> recipientIds, OffsetDateTime createdAt) {
         Semaphore permits = new Semaphore(sendParallelism);
         List<Future<EmailSendResult>> sends = new ArrayList<>(message.recipients().size());
         for (int i = 0; i < message.recipients().size(); i++) {
             int index = i;
+            Map<String, String> trackingArgs = recipientIds == null ? Map.of()
+                    : DeliveryTracking.args(message.clubId(), message.productId(), recipientIds.get(i), createdAt);
             sends.add(sendExecutor.submit(() -> {
                 permits.acquire();
                 try {
-                    return sendOne(message, index, emailProvider, provider);
+                    return sendOne(message, index, emailProvider, provider, trackingArgs);
                 } finally {
                     permits.release();
                 }
@@ -205,7 +218,7 @@ public class EmailSendWorker {
     }
 
     private static EmailSendResult sendOne(EmailSendMessage message, int index, EmailProvider emailProvider,
-            ResolvedProviderDto provider) {
+            ResolvedProviderDto provider, Map<String, String> trackingArgs) {
         String subject = message.subject();
         String htmlBody = message.htmlBody();
         try {
@@ -224,7 +237,8 @@ public class EmailSendWorker {
                 subject,
                 htmlBody,
                 provider.secretReference(),
-                provider.configJson()));
+                provider.configJson(),
+                trackingArgs));
     }
 
     private static EmailSendResult resultOf(Future<EmailSendResult> send) throws InterruptedException {
